@@ -197,3 +197,15 @@ def profile_dataframe(df: pd.DataFrame) -> DatasetProfile:
         row_count=len(df), duplicate_rows=int(df.duplicated().sum()),
         missing_cells=int(df.isna().sum().sum()), columns=cols,
     )
+
+
+# ---------- scalar parsing (used by the plan validator to coerce filter values) ----------
+
+def parse_number(text: str) -> float | None:
+    v = _numeric_candidates(pd.Series([str(text).strip()], dtype=object)).iloc[0]
+    return None if pd.isna(v) else float(v)
+
+
+def parse_datetime(text: str, dayfirst: bool = False) -> pd.Timestamp | None:
+    v = _to_datetime(pd.Series([str(text).strip()], dtype=object), dayfirst).iloc[0]
+    return None if pd.isna(v) else v

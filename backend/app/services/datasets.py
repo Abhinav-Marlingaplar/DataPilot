@@ -11,6 +11,8 @@ from app.models import Dataset, DatasetColumn, User
 from app.services import storage
 from core.loader import CsvError, CsvMeta, read_csv_bytes, read_csv_with_meta
 from core.profiler import profile_dataframe
+from core.runner import run_plan
+from core.schema import ColumnSchema
 
 ALLOWED_SUFFIXES = (".csv", ".tsv")
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
@@ -77,3 +79,13 @@ def load_raw_frame(ds: Dataset):
     s = get_settings()
     meta = CsvMeta(ds.profile["encoding"], ds.profile["delimiter"])
     return read_csv_with_meta(storage.read_file(ds.file_path), meta, s.max_rows, s.max_columns)
+
+
+def column_schema(ds: Dataset) -> list[ColumnSchema]:
+    return [ColumnSchema(c.name, c.inferred_type, bool(c.stats.get("dayfirst", False))) for c in ds.columns]
+
+
+def run_analysis(ds: Dataset, plan_data: dict) -> dict:
+    """Deterministic pipeline for one dataset: re-read the stored CSV, validate, execute, pick a chart.
+    Raises core.plan.PlanValidationError (LLM-fixable) or core.executor.ExecutionError (data problem)."""
+    return run_plan(load_raw_frame(ds), column_schema(ds), plan_data)

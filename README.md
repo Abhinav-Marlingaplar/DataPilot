@@ -2,7 +2,7 @@
 
 AI-powered, domain-independent data analysis. Upload a CSV, ask questions in plain English, get validated Pandas-computed results with tables and charts. The LLM only *plans*; it never executes anything.
 
-> Status: Day 2 of 7 (auth, CSV upload, profiling, preview, dataset management). See [docs/PLAN.md](docs/PLAN.md).
+> Status: Day 3 of 7 (auth, datasets + profiling, analysis plan schema, validator, Pandas executor, chart selection). See [docs/PLAN.md](docs/PLAN.md).
 
 ## Quick start
 
