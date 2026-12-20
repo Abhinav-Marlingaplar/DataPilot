@@ -1,0 +1,241 @@
+# DataPilot: Architecture
+
+Audience: engineers (or a new AI session) picking the project up. Read [prd.md](prd.md) first for *what* and *why*; this document is *how*. It describes the code as of the end of Day 4. The original plan and its approved amendments are in [PLAN.md](PLAN.md).
+
+## 1. Overview
+
+A **modular monolith plus one worker process**, with PostgreSQL as the only infrastructure (database *and* job queue).
+
+```
+                     ┌────────────────────────── Docker Compose ───────────────────────────┐
+ Browser ──HTTP──►   │  api (FastAPI)  ──────────┐                                          │
+ (frontend: Day 5)   │   auth, datasets, jobs    │ SQL                                      │
+                     │                           ▼                                          │
+                     │                     ┌───────────┐   claim / heartbeat / complete     │
+                     │                     │ PostgreSQL│◄───────────────────────────┐       │
+                     │                     └───────────┘                            │       │
+                     │  /data volume (uploaded CSVs) ◄── read by api + worker       │       │
+                     │                                                        worker (Python)│
+                     │                                                         │             │
+                     │                                    plan ◄── Groq API ◄──┤ (or demo planner)
+                     │                                    validate ► Pandas execute ► chart spec
+                     └──────────────────────────────────────────────────────────────────────┘
+```
+
+Containers today: `db` (Postgres 16), `api`, `worker` (same image as `api`, different command). A `frontend` container is added on Day 5.
+
+**Key principle.** The LLM never executes anything. Its only output is a *plan* (data). Everything downstream is deterministic code that validates the plan against the real dataset schema and runs Pandas. See section 6.
+
+## 2. Repository layout
+
+```
+DataPilot/
+├─ docker-compose.yml  .env.example  README.md  .github/workflows/ci.yml
+├─ docker/db-init/01-test-db.sql          creates the datapilot_test database on first DB start
+├─ docs/                                  prd.md, architecture.md, PLAN.md
+└─ backend/
+   ├─ Dockerfile  requirements.txt  alembic.ini  pytest.ini
+   ├─ alembic/versions/                   0001 initial schema, 0002 datasets.profile
+   ├─ app/                                the web API (imports core/)
+   │  ├─ main.py config.py db.py security.py deps.py errors.py
+   │  ├─ api/        auth.py datasets.py jobs.py health.py        (routers)
+   │  ├─ models/     tables.py (SQLAlchemy)                        schemas/ (Pydantic I/O models)
+   │  └─ services/   datasets.py (upload/profile/run_analysis)  storage.py (files on the volume)
+   ├─ core/                               pure analysis engine; no web or DB imports
+   │  ├─ loader.py profiler.py            CSV -> typed DataFrame + statistics
+   │  ├─ schema.py plan.py validator.py   plan format + semantic checks
+   │  ├─ executor.py charts.py runner.py  Pandas execution, chart choice, one-call pipeline
+   │  └─ llm/   groq_planner.py demo_planner.py explain.py errors.py
+   ├─ worker/    main.py (loop) jobs.py (queue SQL) pipeline.py (one job)
+   └─ tests/     unit/ integration/ fixtures.py conftest.py
+```
+
+Dependency direction: `app/` and `worker/` import `core/`; `core/` imports neither. The worker imports a few `app/` pieces (settings, DB session, models, dataset service).
+
+## 3. Data model (PostgreSQL; migrations in `backend/alembic/versions`)
+
+| Table | Purpose and key columns |
+|---|---|
+| `users` | `id` uuid, `email` unique (stored lowercase), `password_hash` (bcrypt) |
+| `datasets` | `user_id` FK, `name`, `original_filename`, `file_path` (relative to `DATA_DIR`, server-generated `datasets/<uuid>.csv`), `size_bytes`, `row_count`, `col_count`, `profile` JSONB (`encoding`, `delimiter`, `duplicate_rows`, `missing_cells`) |
+| `dataset_columns` | `dataset_id` FK, `name`, `position`, `inferred_type`, `null_count`, `unique_count`, `stats` JSONB. Stats depend on type (see 4.2). For datetimes `stats.dayfirst` records the detected day/month order so typing is replayed identically at execution. |
+| `analysis_jobs` | `user_id`, `dataset_id`, `question`, `status`, `attempts`, `max_attempts`, `run_after`, `locked_by`, **`lock_token`**, `heartbeat_at`, `last_error`, `error_code`, `mode` (demo/llm), timestamps. CHECK constraint on status. Index `(status, run_after)` for claiming. |
+| `analysis_results` | **`job_id` UNIQUE** FK, `plan` JSONB, `result` JSONB (`kind`, `table`, `stats`, `chart`), `explanation`, `model`, `tokens_in/out`, `duration_ms` |
+
+All foreign keys cascade on delete, so deleting a dataset removes its jobs and results; deleting a user removes everything. Uploaded files live on the `appdata` Docker volume, **not** in the database; only their relative path is stored.
+
+## 4. The analysis engine (`backend/core/`)
+
+### 4.1 Loading (`loader.py`)
+Everything is read **as strings** first (`dtype=str`) so nothing is silently reinterpreted (e.g. `02134` keeps its zero). Steps: reject empty or binary (NUL bytes) input; decode (UTF-8/BOM, then cp1252, then latin-1); sniff the delimiter from the first lines; read with `header=None` and take the first row as the header so names are controlled: blank names become `column_N`, duplicates become `name_2`, case-insensitively unique, max 255 chars; strip whitespace; turn NA tokens (`""`, `NA`, `N/A`, `null`, `none`, `nan`, `-`, `?`...) into missing; enforce row and column limits. Ragged rows raise `malformed_csv`. The **same function** is used at upload and at execution, so column names are identical in both places.
+
+### 4.2 Profiling (`profiler.py`)
+Type inference per column, on non-null values, in this order:
+1. **boolean**: every value in {true,false,yes,no,t,f,y,n} (case-insensitive). 0/1 columns are *numeric* on purpose.
+2. **numeric**: at least 95% parse after cleaning currency symbols, thousands separators, trailing `%`, and accounting negatives `(500)`. Values with leading zeros (`007`) are *not* numbers. Unparseable leftovers are counted as `invalid_count`.
+3. **datetime**: at least 95% match a date pattern and parse. Day-first vs month-first is detected from the data (`dayfirst`, plus `ambiguous_day_month` when it cannot be known). Timezone-aware values are converted to naive UTC.
+4. **categorical**: at most 20 distinct values, or at most 100 distinct and at most 20% of rows, and average length at most 50.
+5. otherwise **text**.
+
+Stats by type: numeric (min, max, mean, median, std, q25, q75, zeros, negatives, integer_like, invalid_count); boolean (true/false counts); datetime (min, max, span_days, dayfirst); categorical (top 10 values with counts); text (avg/max length, examples). `null_count` always means truly-missing cells. `apply_types(df, specs)` converts a raw string frame to typed columns and is what the executor uses.
+
+### 4.3 The plan (`plan.py`)
+A plan is JSON with an `operation` and parameters (Pydantic discriminated union, unknown fields forbidden, bounds enforced). Every plan may carry up to 5 `filters`.
+
+| Operation | Parameters | Output table |
+|---|---|---|
+| `describe` | `columns?` | one row per column: type, count, missing, unique, stats |
+| `filter` | `columns?`, `sort[]`, `limit` (default 100) | matching rows |
+| `aggregate` | `group_by[]` (0-3), `metrics[]` (1-5), `sort?`, `limit` | group keys + one column per metric |
+| `top_n` | `group_by?`, `metric`, `n` (1-100), `ascending`, `columns?` | ranked groups, or (no `group_by`) ranked rows |
+| `value_counts` | `column`, `n` | value, count, percent. Numeric columns with >20 distinct values are binned. |
+| `correlation` | `columns?` (numeric, >=2), `method` | correlation matrix |
+| `missing_values` | `columns?` | missing count and percent per column |
+| `time_trend` | `date_column`, `frequency` D/W/M/Q/Y, `metric` | one row per period |
+
+A *metric* is `{func: sum|mean|median|min|max|count|nunique, column?}`; `column` may be null only for `count` (row count). Output column names are deterministic: `count`, or `func(column)` such as `sum(units)`. Sorting an aggregate refers to these names.
+
+### 4.4 Validation (`validator.py`)
+Runs against the dataset's actual columns and returns a **canonical copy** of the plan, or raises `PlanValidationError` with **all** issues (`path`, `code`, `message`). Those issues are exactly what the LLM repair call receives.
+- **Name resolution:** exact match first, then trimmed, case-insensitive, then punctuation-insensitive; ambiguous matches are rejected. Unknown names get "did you mean ..." suggestions and the available column list.
+- **Type rules:** sum/mean/median need numeric; min/max need numeric or datetime; grouping by datetime is rejected (use `time_trend`); `time_trend` needs a datetime column; correlation needs numeric columns; `>`/`<`/`between` need numeric or datetime; `contains` needs categorical or text.
+- **Value coercion:** filter values are converted to the column's type (`"$1,200"` to 1200, `"Yes"` to true, dates to ISO). A `between` with swapped bounds is reordered.
+
+### 4.5 Execution (`executor.py`)
+Pure Pandas/NumPy over the typed frame. **No `eval`, `query`, SQL or string-built code**; column names are only ever used as keys. Semantics worth knowing:
+- Text comparisons (`==`, `in`, `contains`...) are **case- and whitespace-insensitive**; `contains` is a literal substring, not a regex.
+- `!=` and `not_in` exclude missing values (SQL-like).
+- A `sum` over a group whose values are all missing is **null**, not 0. In a time trend, periods with *no rows at all* are 0 for sum/count and null for mean/min/max.
+- Result tables are capped at 1,000 rows (`truncated` and `total_rows` say so). A time trend over more than 1,000 periods errors with a hint to use a coarser frequency. Scatter data is capped at 500 points.
+- All values are converted to JSON-safe types (NaN/inf become null). Ties in rankings are broken alphabetically for determinism.
+- Errors that are about the data (no rows left, too few rows to correlate) raise `ExecutionError` with a code.
+
+### 4.6 Charts (`charts.py`)
+Chosen from the plan and the result, never by the LLM. Returned as `{type, title, x, y: [keys], data: [records], x_label, y_label, horizontal, truncated}`, or `null` when a table is the right output.
+
+| Result | Chart |
+|---|---|
+| aggregate / top_n with 1 group column | bar (up to 4 metrics as series) |
+| aggregate with 2 group columns, 1 metric | grouped bar (pivoted wide); falls back to a combined-label bar if too many categories |
+| time_trend | line |
+| value_counts, binned numeric | histogram |
+| value_counts, <=8 categories of a categorical/boolean column (at least 2) | pie, otherwise bar of the top values |
+| correlation of exactly 2 columns | scatter (data keys are `x` and `y`; labels hold column names) |
+| correlation of more columns | heatmap (`data` = `{x, y, value}`, plus `categories`) |
+| missing_values (only if something is missing) | horizontal bar of percent missing |
+| describe, filter, ungrouped aggregate, row-mode top_n | none |
+
+Charts are capped at 50 bar categories and 500 line points; the table always keeps the full result.
+
+### 4.7 One call: `runner.run_plan`
+`run_plan(raw_df, columns, plan_dict)` = parse, validate, type, execute, chart. Returns `{plan (canonical), kind, table, stats, chart}`. `app.services.datasets.run_analysis(dataset, plan)` wraps it for a stored dataset.
+
+## 5. AI workflow (`backend/core/llm/`)
+
+The same plan format comes from either planner.
+
+**Groq planner (`groq_planner.py`)**
+1. **Prompt** (one user message; reasoning models should not get a system prompt): instructions plus the operation catalogue, the row count, per-column **metadata only** (name, type, missing, unique; numeric min/max/mean; datetime min/max dates), and the question. **No raw rows ever.** Category labels are included only if `SEND_SAMPLE_VALUES=true` (default off).
+2. **Call** `chat.completions.create` with `response_format={"type":"json_schema","json_schema":{"strict":true,...}}`. Strict mode requires a *flat* schema (every property required, `additionalProperties:false`, optional values as null unions), so the model returns a flat "wire" object (`WIRE_SCHEMA`) that `wire_to_plan` converts into the real plan. Filter values are strings and are coerced by the validator. Settings: model `GROQ_MODEL` (default `openai/gpt-oss-120b`), temperature 0.2, `max_completion_tokens` 4096, `reasoning_effort: low` (only sent for gpt-oss models), 60 s timeout, SDK retries disabled (the job queue does retries).
+3. **Validate** with the real validator. If it fails, make **one repair call** that includes the rejected answer and the issue list. A second failure ends the job (`invalid_plan`).
+4. The model may answer `operation: "unsupported"` with a reason; the job then fails with code `unsupported` and that reason.
+5. API errors are classified: rate limit, connection, timeout and 5xx are *transient* (retried by the queue); auth and other 4xx are *permanent*.
+
+**Demo planner (`demo_planner.py`)**: deterministic keyword rules plus column-name matching (plural-insensitive). Covers missing values, correlation, trends, top/bottom N, summaries, distributions and simple aggregates. No filters. Anything else raises `Unsupported` with example phrasings. Every demo plan passes the real validator (tested).
+
+**Explanations (`explain.py`)**: fixed templates over the computed result (for example "Computed mean(sales) for each city across 6 rows. Highest: Rome (275); lowest: Oslo (110)."). No second LLM call.
+
+**Mode selection:** the worker uses demo mode whenever `GROQ_API_KEY` is empty; `analysis_results.model` records `demo` or the model name.
+
+## 6. Job processing (`backend/worker/`)
+
+Lifecycle: `QUEUED -> PROCESSING -> COMPLETED | FAILED` (a retryable failure returns to `QUEUED`).
+
+- **Create** (`POST /jobs`): validates ownership, enforces the active-job cap, inserts a QUEUED row.
+- **Claim** (`jobs.claim`): one `UPDATE ... WHERE id = (SELECT ... WHERE status='QUEUED' AND run_after <= now() ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING ...`. Atomic; concurrent workers never receive the same job. It sets a fresh random **`lock_token`**, `heartbeat_at`, and increments `attempts`.
+- **Fencing:** heartbeat, complete and fail are all `... WHERE id=:id AND lock_token=:token AND status='PROCESSING'`. If a worker stalls, its job is re-queued and claimed by another worker (new token), the old worker's later writes match zero rows and are discarded. `complete` writes the status change and the result row **in one transaction**, with `ON CONFLICT (job_id) DO NOTHING`, so duplicates are harmless.
+- **Heartbeat:** a thread updates `heartbeat_at` every 10 s while a job runs.
+- **Stale recovery:** every 15 s each worker runs `requeue_stale`: jobs PROCESSING with no heartbeat for `JOB_STALE_SECONDS` (60) go back to QUEUED, or to FAILED (`worker_lost`) if attempts are exhausted.
+- **Failures** (`worker/main._failure` maps exceptions): temporary LLM errors and unexpected exceptions are retryable; unsupported questions, invalid plans, execution errors, auth errors and a deleted dataset are not. Retry delay = `5 s * 2^(attempt-1)` plus jitter up to 5 s, bounded by `max_attempts` (default 3). User-visible messages are stored in `last_error`; internal errors show a generic message and the details go to the worker log.
+- **Idle loop:** poll every 1 s when the queue is empty. The DB connection is released before the (slow) LLM call.
+- **Retry endpoint:** `POST /jobs/{id}/retry` resets a FAILED job to QUEUED with 0 attempts.
+
+## 7. HTTP API (`/api/v1`, JSON, Bearer JWT unless noted)
+
+| Endpoint | Notes |
+|---|---|
+| `GET /health`, `GET /ready` (no auth, at the root) | liveness; readiness checks the DB |
+| `POST /auth/register`, `POST /auth/login`, `GET /auth/me` | email (lowercased) + password 8-72 bytes; returns `{access_token, token_type, user}` |
+| `POST /datasets` (multipart `file`, optional `name`) | 201 with dataset + columns + profile. 413 too large, 422 invalid CSV, 409 dataset cap. `.csv` and `.tsv` only. |
+| `GET /datasets`, `GET /datasets/{id}`, `DELETE /datasets/{id}` | list, detail with columns, delete (row + file) |
+| `GET /datasets/{id}/preview?limit&offset` | limit 1-200 (default 50); raw string values, missing as `null` |
+| `POST /jobs` `{dataset_id, question}` | 202; question 3-500 chars; 429 over 5 active jobs |
+| `GET /jobs?limit`, `GET /jobs/{id}` | history; status, attempts, `error_code`, `last_error` |
+| `GET /jobs/{id}/result` | `{job, plan, explanation, kind, table:{columns,rows,total_rows,truncated}, stats, chart, model, duration_ms}`; 409 until a result exists |
+| `POST /jobs/{id}/retry` | only for FAILED jobs |
+
+Errors always use `{"error": {"code", "message", "details"}}` (401, 404, 409, 413, 422, 429...). A resource owned by someone else returns 404, never 403.
+
+## 8. Security model
+
+- **Auth:** JWT (HS256, 12 h by default) with `exp` and `sub` required, algorithm pinned (no `alg=none`); bcrypt (12 rounds); login does a dummy hash for unknown users and returns an identical error to avoid user enumeration. `JWT_SECRET` has an insecure development default that logs a warning: **set a real one outside local use**.
+- **Isolation:** every dataset/job query filters by `user_id`; missing and not-yours are indistinguishable.
+- **No code execution:** plans are data; the executor never builds code from strings; hostile strings in filter values or column names are inert (tested).
+- **LLM data exposure:** metadata and aggregate statistics only; category labels are opt-in.
+- **Uploads:** size checked by `Content-Length` before the body is parsed and again while reading; row/column/dataset-count limits; files stored under server-generated UUID names (the uploaded filename is sanitised and used for display only); stored paths are re-resolved and checked to stay inside `DATA_DIR`.
+- **Containers:** the app runs as a non-root user; Postgres and the API ports bind to `127.0.0.1` only.
+- **Known gaps:** no rate limiting, no email verification, no password reset, no token revocation (all out of scope for v1). Stored dataset names are returned verbatim, so the frontend must render them as text (React does by default).
+
+## 9. Configuration (`.env`, see `.env.example`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `POSTGRES_USER/PASSWORD/DB` | datapilot | database credentials |
+| `DB_HOST_PORT`, `API_HOST_PORT` | 5440, 8000 | host ports (change if they clash) |
+| `JWT_SECRET`, `JWT_EXPIRE_MINUTES` | dev default, 720 | token signing |
+| `MAX_UPLOAD_MB`, `MAX_ROWS`, `MAX_COLUMNS`, `MAX_DATASETS_PER_USER` | 5, 200000, 100, 20 | resource limits |
+| `GROQ_API_KEY` | empty | empty means demo mode |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model id |
+| `SEND_SAMPLE_VALUES` | false | include category labels in LLM prompts |
+| `JOB_MAX_ATTEMPTS`, `JOB_STALE_SECONDS` | 3, 60 | retries and stale threshold |
+
+Settings that exist only in code (`app/config.py`, overridable by env vars of the same name): `job_backoff_base_seconds` 5, `job_heartbeat_seconds` 10, `llm_timeout_seconds` 60, `max_active_jobs_per_user` 5.
+
+## 10. Running and testing
+
+```bash
+cp .env.example .env
+docker compose up --build            # db + api (runs migrations) + worker
+```
+Tests run on the host against the Compose database (port 5440) in a separate `datapilot_test` database that is created automatically on first DB start:
+```bash
+docker compose up -d db
+cd backend && python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # bin/ on Linux/macOS
+.venv/Scripts/python -m pytest
+```
+`conftest.py` drops and recreates the test schema, runs the **real Alembic migrations**, truncates tables between tests, forces demo mode, and points `DATA_DIR` at a temp folder.
+
+**Test strategy: deliberately small (38 tests).** Unit tests cover the profiler, plan validator, executor (hand-computed expected values, NumPy cross-checks), charts and the LLM modules (with a fake Groq client). Integration tests cover auth, dataset lifecycle and limits, the job queue (concurrent claims, stale recovery, fencing, retries/backoff) and a full API-to-worker-to-result flow. Fixtures in `tests/fixtures.py` come from unrelated domains with deliberately awkward formatting.
+
+## 11. Conventions and gotchas
+
+- **Keep it simple.** Plain SQL for the queue, small modules, no frameworks beyond FastAPI, SQLAlchemy, Pandas and the Groq SDK.
+- **Add tests sparingly**: a few consolidated, behaviour-focused tests per component; keep the whole suite small.
+- **Never hardcode** column names, schemas or domain logic. Plans reference columns by whatever names the dataset has.
+- **Versions:** Python 3.12 in the image. Pandas is pinned `>=2.2,<3` (3.x changes string handling); SQLAlchemy `<2.1`.
+- **Windows/Git Bash:** Git Bash rewrites paths starting with `/` in arguments (for example `docker exec ... ls /data`); prefix with `MSYS_NO_PATHCONV=1` or use PowerShell. Another local service may already use port 5433, which is why the DB maps to 5440.
+- **Git:** the owner reviews and makes all commits and pushes. Do not run git write commands or `gh` unless explicitly asked.
+
+## 12. Handover: state and next steps
+
+**Done and verified:** everything in `backend/` (auth, datasets, engine, queue, worker, planners), Compose for db/api/worker, CI workflow file, 38 passing tests, and a real end-to-end run in the containers (upload, queue, worker, result with chart and explanation).
+
+**Next (Day 5): frontend foundation.** Create `frontend/` (React + Vite + TypeScript + Tailwind; Recharts later) and add it to Compose behind nginx, proxying `/api` to the API so the browser uses one origin. Screens: login/register, layout and dashboard, dataset manager with upload, dataset profile and preview. Store the JWT and attach it as a Bearer header; on 401 return to login. Render all server text as text.
+
+**Day 6:** analysis workspace (question box, create a job, poll `GET /jobs/{id}` every 1-2 s until COMPLETED or FAILED), results view (explanation, table with the `truncated` note, chart from the `chart` spec: `bar`, `line`, `pie`, `histogram`, `scatter`, `heatmap` per the contract in 4.6, optional "show plan"), job history with retry, empty/loading/error states.
+
+**Day 7:** separate landing page (`landing/`, Vercel config), confirm CI is green on GitHub, finish README, a security/edge-case pass, polish.
+
+**First thing to do when a Groq key is available:** run several real questions (including filters, sorting and a deliberately unanswerable one) and watch the worker logs. If Groq rejects the schema, the job fails with `llm_error` and a clear message; adjust `WIRE_SCHEMA` accordingly.
+
+**Not implemented / out of scope:** per-job timeout, rate limiting, LISTEN/NOTIFY, extra operations (duplicates, histogram, crosstab, outliers), exports, dark mode, joins, Excel/JSON ingestion.
