@@ -185,7 +185,7 @@ def _aggregate(plan, df, ctypes) -> ExecutionResult:
         n = metric_name(m)
         if out[n].dtype == float:
             out[n] = out[n].map(_round)
-    return ExecutionResult("aggregate", make_table(out), {"groups": total_groups, "rows_used": len(df)})
+    return ExecutionResult("aggregate", make_table(out), {"groups": total_groups, "grouped": bool(plan.group_by)})
 
 
 def _top_n(plan, df, ctypes) -> ExecutionResult:

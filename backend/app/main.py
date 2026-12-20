@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import auth, datasets, health
+from app.api import auth, datasets, health, jobs
 from app.config import get_settings
 from app.errors import register_error_handlers
 
@@ -35,3 +35,4 @@ async def reject_oversized_uploads(request: Request, call_next):
 app.include_router(health.router)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(datasets.router, prefix="/api/v1")
+app.include_router(jobs.router, prefix="/api/v1")

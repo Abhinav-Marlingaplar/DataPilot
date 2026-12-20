@@ -11,6 +11,7 @@ TEST_DB_URL = os.environ.get(
 # Must be set before the app is imported.
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["ALEMBIC_DATABASE_URL"] = TEST_DB_URL
+os.environ["GROQ_API_KEY"] = ""  # tests always run in demo mode
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-use-0123456789")
 
 BACKEND = Path(__file__).resolve().parents[1]

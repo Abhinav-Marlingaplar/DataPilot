@@ -26,6 +26,10 @@ class Settings(BaseSettings):
 
     job_max_attempts: int = 3
     job_stale_seconds: int = 60
+    job_backoff_base_seconds: float = 5.0
+    job_heartbeat_seconds: float = 10.0
+    llm_timeout_seconds: float = 60.0
+    max_active_jobs_per_user: int = 5
 
     @property
     def demo_mode(self) -> bool:
