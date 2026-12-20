@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = 5
     max_rows: int = 200_000
     max_columns: int = 100
+    max_datasets_per_user: int = 20
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"

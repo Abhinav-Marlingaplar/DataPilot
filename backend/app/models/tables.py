@@ -51,6 +51,8 @@ class Dataset(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     row_count: Mapped[int] = mapped_column(Integer, nullable=False)
     col_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    # encoding, delimiter, duplicate_rows, missing_cells: replayed by the executor when re-reading the file
+    profile: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = _now()
 
     columns: Mapped[list["DatasetColumn"]] = relationship(

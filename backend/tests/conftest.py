@@ -16,7 +16,7 @@ os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-use-01234567
 BACKEND = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def migrated_db():
     """Run the real migrations against a clean schema (this also tests the migration)."""
     from sqlalchemy import create_engine, text
@@ -29,7 +29,7 @@ def migrated_db():
     eng.dispose()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def clean_tables(migrated_db):
     from sqlalchemy import create_engine, text
 
@@ -40,10 +40,21 @@ def clean_tables(migrated_db):
 
 
 @pytest.fixture
-def client():
+def client(clean_tables, tmp_path, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "data_dir", str(tmp_path))
     from fastapi.testclient import TestClient
 
     from app.main import app
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def auth(client):
+    """Registers a user and returns (headers, user_id)."""
+    def make(email="user@example.com"):
+        r = client.post("/api/v1/auth/register", json={"email": email, "password": "password-12345"}).json()
+        return {"Authorization": f"Bearer {r['access_token']}"}
+    return make
