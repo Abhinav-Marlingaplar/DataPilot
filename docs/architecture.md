@@ -226,15 +226,30 @@ cd backend && python -m venv .venv && .venv/Scripts/pip install -r requirements.
 - **Windows/Git Bash:** Git Bash rewrites paths starting with `/` in arguments (for example `docker exec ... ls /data`); prefix with `MSYS_NO_PATHCONV=1` or use PowerShell. Another local service may already use port 5433, which is why the DB maps to 5440.
 - **Git:** the owner reviews and makes all commits and pushes. Do not run git write commands or `gh` unless explicitly asked.
 
+## 11b. Frontend (`frontend/`)
+
+React 19 + Vite + TypeScript + Tailwind v4 + GSAP (with ScrollTrigger) + React Router. Served by nginx in the `frontend` container (port 3000), which also proxies `/api/` to the API so the browser uses one origin.
+
+- **Routes:** `/` landing page, `/login`, `/register`, then (login required) `/app` dashboard, `/app/datasets`, `/app/datasets/:id` (profile + preview tabs). Unknown paths redirect to `/`. Day 6 adds the analysis workspace and job history under `/app`.
+- **One landing page, two builds.** `npm run build` is the local app: the landing page offers *Try the app / Log in* (or *Open the app* when signed in). `npm run build:landing` (`vite build --mode landing`, flag `VITE_LANDING_ONLY=true` from `.env.landing`) is the public Vercel build: only the landing page, with *Watch the demo* and *View source* buttons; no login, no API calls. `frontend/vercel.json` points Vercel at that build (set the Vercel project root to `frontend`). The GitHub link comes from `VITE_REPO_URL`.
+- **Structure:** `src/lib` (api client with token storage and automatic sign-out on 401, auth context, `useLoad` data hook, `motion.ts` GSAP helpers, formatters, types mirroring the API), `src/components` (UI kit, layout, upload zone), `src/pages` (auth, dashboard, datasets, dataset detail), `src/landing` (hero with a looping product demo, sections).
+- **Branding:** the logo files live in `frontend/public/` (`datapilot-horizontal.svg` = icon + wordmark, used by the `Logo` component in the nav, sidebar, auth pages and footer; `datapilot-icon.svg` = the mark alone, used as the favicon). The wordmark is outlined paths, so it needs no font. The supplied wordmark is black + blue, so it is meant for light backgrounds only.
+- **Design system:** light, minimal. Warm off-white canvas, near-black ink, one indigo accent, hairline borders, soft shadows, Inter (self-hosted via fontsource). Tokens live in `src/index.css` (`@theme`).
+- **Motion:** GSAP on the landing page (word-by-word hero reveal, typed-question demo, scroll-scrubbed progress and code reveal, count-ups, parallax); in the app, staggered entrances (`<Page>` + `data-enter`), count-up stats, skeleton loaders, and CSS hover/press transitions. Elements that GSAP reveals are hidden by CSS only when `prefers-reduced-motion: no-preference`, so reduced-motion users see everything with no animation.
+- **Landing sections** (a personal project showcase, not a sales page): hero (looping demo), domain marquee, "project at a glance" stats, **demo video**, one **How it works** section (`landing/Architecture.tsx`: animated component diagram, SVG with a stacked fallback on mobile, followed by the 8-step pipeline), capabilities, safe-by-design explainer, and the **setup guide** with copy buttons (`landing/Setup.tsx`). Background: fixed aurora + fading grid + grain (`components/Backdrop.tsx`), used softer inside the app.
+- **Demo video:** set `VITE_DEMO_VIDEO_URL` to a YouTube or Vimeo link (embedded via youtube-nocookie / Vimeo `dnt`) or to a file (put `demo.mp4` in `frontend/public/` and use `/demo.mp4`). Optional `VITE_DEMO_VIDEO_POSTER` image. Empty shows a "coming soon" poster. The video only loads when the visitor clicks play. For Vercel, add the variable in the project settings (or in `frontend/.env.landing`); for the local Docker build it must be present at build time (e.g. in `frontend/.env`).
+- **Dev:** `cd frontend && npm install && npm run dev` (Vite on 5173, proxying `/api` to localhost:8000).
+- **Verification so far:** type check, both production builds, and a headless-browser walkthrough (landing, register, upload, profile, preview, mobile) with no console errors. There are no automated frontend tests, by choice (see section 10).
+
 ## 12. Handover: state and next steps
 
 **Done and verified:** everything in `backend/` (auth, datasets, engine, queue, worker, planners), Compose for db/api/worker, CI workflow file, 38 passing tests, and a real end-to-end run in the containers (upload, queue, worker, result with chart and explanation).
 
-**Next (Day 5): frontend foundation.** Create `frontend/` (React + Vite + TypeScript + Tailwind; Recharts later) and add it to Compose behind nginx, proxying `/api` to the API so the browser uses one origin. Screens: login/register, layout and dashboard, dataset manager with upload, dataset profile and preview. Store the JWT and attach it as a Bearer header; on 401 return to login. Render all server text as text.
+**Day 5 (done): frontend foundation and landing page**, see section 11b. Add Recharts when starting Day 6.
 
-**Day 6:** analysis workspace (question box, create a job, poll `GET /jobs/{id}` every 1-2 s until COMPLETED or FAILED), results view (explanation, table with the `truncated` note, chart from the `chart` spec: `bar`, `line`, `pie`, `histogram`, `scatter`, `heatmap` per the contract in 4.6, optional "show plan"), job history with retry, empty/loading/error states.
+**Next (Day 6):** analysis workspace (question box, create a job, poll `GET /jobs/{id}` every 1-2 s until COMPLETED or FAILED), results view (explanation, table with the `truncated` note, chart from the `chart` spec: `bar`, `line`, `pie`, `histogram`, `scatter`, `heatmap` per the contract in 4.6, optional "show plan"), job history with retry, empty/loading/error states.
 
-**Day 7:** separate landing page (`landing/`, Vercel config), confirm CI is green on GitHub, finish README, a security/edge-case pass, polish.
+**Day 7:** confirm the Vercel deployment of the landing build, confirm CI is green on GitHub, finish README, a security/edge-case pass, polish.
 
 **First thing to do when a Groq key is available:** run several real questions (including filters, sorting and a deliberately unanswerable one) and watch the worker logs. If Groq rejects the schema, the job fails with `llm_error` and a clear message; adjust `WIRE_SCHEMA` accordingly.
 

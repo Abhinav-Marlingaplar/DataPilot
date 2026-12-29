@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-canvas: #fafaf8;
+  --color-ink: #17171c;
+  --shadow-soft: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.03);
+  --shadow-lift: 0 10px 30px -10px rgb(79 70 229 / 0.18), 0 4px 10px -4px rgb(16 24 40 / 0.06);
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+  --animate-page: page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-float: float 5s ease-in-out infinite;
+  @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  @keyframes page-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+}
+
+html { scroll-behavior: smooth; }
+body { @apply bg-canvas text-ink antialiased; }
+::selection { background: #e0e0ff; }
+:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+
+.skeleton {
+  background: linear-gradient(90deg, #eeeef0 25%, #f7f7f8 50%, #eeeef0 75%);
+  background-size: 200% 100%;
+}
+
+/* Elements animated in by GSAP start hidden, but only when motion is allowed (so reduced-motion users see everything). */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reveal], [data-enter] { opacity: 0; transform: translateY(24px); }
+  [data-hero] { opacity: 0; }
+  [data-word] { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .animate-float, .animate-page, .animate-shimmer { animation: none; }
+}
+
+/* ---------- Premium surfaces (added in the second design pass) ---------- */
+
+/* Soft grid that fades out away from the top-centre. */
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgb(15 23 42 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(15 23 42 / 0.05) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 0%, #000 35%, transparent 100%);
+}
+
+/* Very light film grain: makes flat colour feel printed rather than digital. */
+.grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.045;
+  mix-blend-mode: multiply;
+}
+
+@keyframes aurora {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  33% { transform: translate3d(6%, 5%, 0) scale(1.08); }
+  66% { transform: translate3d(-5%, 7%, 0) scale(0.95); }
+}
+.aurora { animation: aurora 26s ease-in-out infinite; will-change: transform; }
+
+/* Animated gradient border: wrap content in .glow-border with p-px. */
+@property --angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+@keyframes spin-angle { to { --angle: 360deg; } }
+.glow-border {
+  background: conic-gradient(from var(--angle), rgb(99 102 241 / 0.08), rgb(99 102 241 / 0.6), rgb(56 189 248 / 0.5),
+    rgb(217 70 239 / 0.4), rgb(99 102 241 / 0.08) 70%, rgb(99 102 241 / 0.08));
+  animation: spin-angle 7s linear infinite;
+}
+
+/* A light sweep across primary buttons on hover. */
+.btn-shine { position: relative; overflow: hidden; isolation: isolate; }
+.btn-shine::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.35) 50%, transparent 65%);
+  transform: translateX(-130%); transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.btn-shine:hover::after { transform: translateX(130%); }
+
+/* Cursor spotlight for cards: the element sets --x/--y on pointer move. */
+.spotlight { position: relative; isolation: isolate; }
+.spotlight::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), rgb(99 102 241 / 0.09), transparent 45%);
+  opacity: 0; transition: opacity 0.35s ease;
+}
+.spotlight:hover::before { opacity: 1; }
+
+/* Infinite horizontal strip (content is rendered twice). */
+@keyframes marquee { to { transform: translateX(-50%); } }
+.marquee { animation: marquee 38s linear infinite; }
+.marquee-mask { mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent); }
+.marquee-mask:hover .marquee { animation-play-state: paused; }
+
+@keyframes ping-soft { 0% { transform: scale(1); opacity: 0.55; } 100% { transform: scale(1.9); opacity: 0; } }
+.ping-soft { animation: ping-soft 2.2s cubic-bezier(0, 0, 0.2, 1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora, .glow-border, .marquee, .ping-soft { animation: none; }
+  .btn-shine::after { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .arch-packet { display: none; } }

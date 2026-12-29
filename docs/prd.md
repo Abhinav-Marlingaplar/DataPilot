@@ -1,6 +1,6 @@
 # DataPilot: Product Requirements
 
-> Status snapshot (end of Day 4 of 7): the backend is complete and tested. The frontend, landing page and final polish are not started. See [Roadmap and status](#9-roadmap-and-status). For how it is built, read [architecture.md](architecture.md).
+> Status snapshot (Day 5 of 7): the backend is complete and tested; the frontend foundation (auth, dashboard, datasets, profile, preview) and the landing page are built. The analysis workspace, results charts and job history UI are next. See [Roadmap and status](#9-roadmap-and-status). For how it is built, read [architecture.md](architecture.md).
 
 ## 1. What DataPilot is
 
@@ -59,7 +59,7 @@ Priorities: **P0** essential for v1, **P1** optional if time allows, **P2** futu
 | Automatic type detection: numeric, categorical, boolean, datetime, text (handles `$1,200`, `45%`, `(500)`, dd/mm dates, leading-zero IDs) | P0 | Done |
 | Profile: row/column counts, missing and unique counts, per-type statistics, duplicate rows | P0 | Done |
 | Paginated preview; delete (removes row and file) | P0 | Done |
-| Dataset list and profile UI | P0 | **Not started** (Day 5) |
+| Dataset list, upload, profile and preview UI | P0 | Done |
 
 ### 5.3 Natural-language analysis
 Supported operations (the complete v1 catalogue): `describe`, `filter` (list rows, sort, limit), `aggregate` (group by + sum/mean/median/min/max/count/nunique), `top_n`, `value_counts` (auto-bins large numeric columns), `correlation` (Pearson/Spearman), `missing_values`, `time_trend` (day/week/month/quarter/year). Any of them can be preceded by up to 5 row filters (`==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `not_in`, `between`, `contains`, `is_null`, `not_null`).
@@ -101,8 +101,9 @@ Supported operations (the complete v1 catalogue): `describe`, `filter` (list row
 | Docker Compose (db, api, worker), one-command start, `.env` config, migrations on start, health checks, persistent volumes | P0 | Done (frontend container to be added Day 5) |
 | GitHub Actions CI running the backend tests | P0 | Written; not yet run on GitHub |
 | Setup documentation (README) | P0 | Started; to be finished Day 7 |
-| Frontend: auth, dashboard, dataset manager, profile/preview, analysis workspace, results, job history | P0 | **Not started** (Days 5-6) |
-| Standalone landing page (React + Vite + Tailwind) for Vercel | P0 | **Not started** (Day 7) |
+| Frontend: auth, dashboard, dataset manager, profile/preview | P0 | Done |
+| Frontend: analysis workspace, results, job history | P0 | **Not started** (Day 6) |
+| Landing page (GSAP animations), used locally with Log in and deployable to Vercel as a landing-only build | P0 | Done (Vercel deployment itself still to be done by the owner) |
 | Dark mode; job event log | P1 | Not started |
 | Per-user rate limiting; LISTEN/NOTIFY instead of polling; scheduled analyses; saved dashboards | P2 | Not started |
 
@@ -142,9 +143,9 @@ With a Groq key the model additionally understands filters ("average salary in E
 | 2 | CSV upload, validation, dynamic profiler, preview, dataset CRUD | Done |
 | 3 | Plan schema, validator, Pandas executor, chart selection | Done |
 | 4 | Job queue + worker (fenced ownership, retries, recovery), Groq planner, demo planner, jobs API | Done |
-| 5 | Frontend foundation: auth, layout, dashboard, dataset manager, upload, profile, preview; frontend container in Compose | **Next** |
-| 6 | Analysis workspace, status polling, results table, Recharts charts, job history, error/empty states | Pending |
-| 7 | Landing page + Vercel config, CI check on GitHub, README, security/edge-case pass, polish, buffer | Pending |
+| 5 | Frontend foundation + landing page: auth, layout, dashboard, dataset manager, upload, profile, preview; frontend container in Compose | Done |
+| 6 | Analysis workspace, status polling, results table, Recharts charts, job history, error/empty states | **Next** |
+| 7 | Vercel deployment check, CI check on GitHub, README, security/edge-case pass, polish, buffer | Pending |
 
 ## 10. Risks and open items
 
