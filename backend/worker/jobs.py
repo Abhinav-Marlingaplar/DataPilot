@@ -16,7 +16,7 @@ SET status = 'PROCESSING', locked_by = :worker, lock_token = :token, heartbeat_a
     started_at = COALESCE(started_at, now()), attempts = attempts + 1
 WHERE id = (SELECT id FROM analysis_jobs WHERE status = 'QUEUED' AND run_after <= now()
             ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-RETURNING id, dataset_id, question, attempts, max_attempts, lock_token
+RETURNING id, dataset_id, question, preset_plan, attempts, max_attempts, lock_token
 """)
 
 

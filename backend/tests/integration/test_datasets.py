@@ -1,5 +1,10 @@
+import io
+import json
 import uuid
+from datetime import date
 from pathlib import Path
+
+from openpyxl import Workbook
 
 from app.config import get_settings
 from tests import fixtures as fx
@@ -79,3 +84,38 @@ def test_resource_limits(client, auth, monkeypatch):
 def test_filename_never_reaches_the_filesystem(client, auth):
     d = upload(client, auth(), b"a\n1\n", "../../etc/passwd.csv").json()
     assert d["original_filename"] == "passwd.csv" and files_on_disk() == [f"{d['id']}.csv"]
+
+
+def test_excel_and_json_uploads_are_normalised_to_csv(client, auth):
+    h = auth()
+    wb = Workbook()
+    wb.active.title = "Empty"  # the first sheet has no data, so the next sheet with data is used
+    ws = wb.create_sheet("Q3 sales")
+    ws.append(["region", "units", "sold", "active"])
+    for i, r in enumerate(["North", "South", "North", "East", "South", "North"]):
+        ws.append([r, i * 10.0, date(2024, 1, 1 + i), i % 2 == 0])
+    ws.append([None, None, None, None])  # blank rows are skipped
+    buf = io.BytesIO()
+    wb.save(buf)
+    x = upload(client, h, buf.getvalue(), "sales.xlsx").json()
+    assert {c["name"]: c["inferred_type"] for c in x["columns"]} == {
+        "region": "categorical", "units": "numeric", "sold": "datetime", "active": "boolean"}
+    assert x["row_count"] == 6 and x["original_filename"] == "sales.xlsx"
+    assert x["profile"]["source_format"] == "xlsx" and x["profile"]["sheet"] == "Q3 sales"
+    stored = (Path(get_settings().data_dir) / "datasets" / f"{x['id']}.csv").read_text()
+    assert stored.splitlines()[0] == "region,units,sold,active" and "North,0,2024-01-01,true" in stored  # whole numbers lose ".0"
+
+    records = [{"name": f"p{i}", "age": 20 + i, "address": {"city": "Oslo" if i % 2 else "Rome"}, "tags": ["a", "b"]} for i in range(6)]
+    for payload, name in [(json.dumps(records), "people.json"), (json.dumps({"data": records}), "wrapped.json"),
+                          ("\n".join(json.dumps(r) for r in records), "people.jsonl")]:
+        j = upload(client, h, payload.encode(), name).json()
+        assert j["row_count"] == 6, name
+        assert {c["name"]: c["inferred_type"] for c in j["columns"]}["address.city"] == "categorical"
+        prev = client.get(f"{URL}/{j['id']}/preview?limit=1", headers=h).json()
+        assert dict(zip(prev["columns"], prev["rows"][0]))["tags"] == '["a", "b"]'  # arrays are kept as text
+
+    bad = [(b"not a zip", "x.xlsx", "bad_spreadsheet"), (b"{broken", "x.json", "bad_json"), (b"[1,[2]]", "x.json", "bad_json"),
+           (b"a\n1\n", "x.xlsm", "unsupported_file_type"), (b"a\n1\n", "x.pdf", "unsupported_file_type")]
+    for raw, name, code in bad:
+        r = upload(client, h, raw, name)
+        assert (r.status_code, r.json()["error"]["code"]) == (422, code), name

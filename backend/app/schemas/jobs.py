@@ -13,6 +13,7 @@ class JobOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     dataset_id: uuid.UUID
+    dataset_name: str | None
     question: str
     status: str
     attempts: int
@@ -23,6 +24,10 @@ class JobOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class AutoInsightsRequest(BaseModel):
+    dataset_id: uuid.UUID
 
 
 class JobResultOut(BaseModel):

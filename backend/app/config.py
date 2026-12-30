@@ -29,11 +29,12 @@ class Settings(BaseSettings):
     job_backoff_base_seconds: float = 5.0
     job_heartbeat_seconds: float = 10.0
     llm_timeout_seconds: float = 60.0
-    max_active_jobs_per_user: int = 5
+    max_active_jobs_per_user: int = 15
 
     @property
-    def demo_mode(self) -> bool:
-        return not self.groq_api_key.strip()
+    def ai_enabled(self) -> bool:
+        """Typed questions need a Groq key. Auto-insights never do."""
+        return bool(self.groq_api_key.strip())
 
 
 @lru_cache

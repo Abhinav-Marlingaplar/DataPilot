@@ -1,10 +1,10 @@
 # DataPilot: Product Requirements
 
-> Status snapshot (Day 5 of 7): the backend is complete and tested; the frontend foundation (auth, dashboard, datasets, profile, preview) and the landing page are built. The analysis workspace, results charts and job history UI are next. See [Roadmap and status](#9-roadmap-and-status). For how it is built, read [architecture.md](architecture.md).
+> Status snapshot (Day 6 of 7): the product works end to end. Uploads (CSV, TSV, Excel, JSON), profiling, auto-insights, typed questions (with a Groq key), charts, history and the dashboard are built. Remaining: deployment, live-Groq checks and polish. See [Roadmap and status](#9-roadmap-and-status). For how it is built, read [architecture.md](architecture.md).
 
 ## 1. What DataPilot is
 
-DataPilot is an AI-assisted data analysis tool that works on **any CSV**, from any domain. A user uploads a file, DataPilot works out what the columns are, and the user asks questions in plain English ("average salary by department", "monthly trend of sales", "which columns have missing values?"). The answer comes back as an explanation, a table and a chart.
+DataPilot is an AI-assisted data analysis tool that works on **any tabular file** (CSV, TSV, Excel or JSON), from any domain. A user uploads a file, DataPilot works out what the columns are, and the user either asks questions in plain English or clicks **Auto-insights** ("average salary by department", "monthly trend of sales", "which columns have missing values?"). The answer comes back as an explanation, a table and a chart.
 
 The defining design rule: **the AI plans, Pandas calculates.** The language model turns a question into a small, structured *analysis plan* (JSON). That plan is validated against the real dataset and executed by deterministic Pandas code. The model never runs code, never writes SQL, and never sees the data rows. This makes answers reproducible, auditable and safe.
 
@@ -20,7 +20,7 @@ The app is built to run **locally** with one command (`docker compose up --build
 2. Give **correct, deterministic** numbers. The same plan on the same data always gives the same result.
 3. Be **safe by construction**. No arbitrary Python or SQL is ever executed, and raw rows are never sent to the LLM.
 4. Be **reliable**. Analyses run as background jobs with retries, crash recovery and a visible history.
-5. Be **usable without an API key**, via a deterministic demo mode, so the product always works end to end.
+5. Be **useful without an API key**: *Auto-insights* analyse any dataset with no AI at all; typed questions need a Groq key.
 6. Stay **simple and maintainable**: a modular monolith plus one worker process, PostgreSQL as the only infrastructure.
 
 **Non-goals (v1).** Kafka, Redis, Celery or any distributed workers; microservices or Kubernetes; RAG or vector databases; multi-agent systems; arbitrary SQL or Python execution; PDF, image, audio or video ingestion; large-scale data processing; real-time collaboration; enterprise permissions; hosting the application in the cloud.
@@ -28,7 +28,7 @@ The app is built to run **locally** with one command (`docker compose up --build
 ## 3. Users
 
 - **Primary:** an analyst, manager or student with a CSV and questions, with no coding ability.
-- **Secondary:** a developer or reviewer evaluating the project, who needs it to start in one command and demonstrate well with no API key.
+- **Secondary:** a developer or reviewer evaluating the project, who needs it to start in one command and demonstrate well, even with no API key (via Auto-insights).
 
 Each user has their own account and sees only their own datasets and jobs.
 
@@ -67,7 +67,7 @@ Supported operations (the complete v1 catalogue): `describe`, `filter` (list row
 | Feature | Pri | Status |
 |---|---|---|
 | Groq planner with strict JSON schema output and one automatic repair attempt | P0 | Done (not yet exercised against the live API: no key was available) |
-| Deterministic demo planner (keyword rules, no network, no key needed) | P0 | Done (no filters; says so when it cannot map a question) |
+| **Auto-insights**: up to 6 analyses chosen deterministically from a dataset's column types (trend, average by group, distribution, breakdown, correlation, missing values, summary), with charts, no key needed | P0 | Done |
 | Semantic validation against the real schema; helpful errors ("did you mean...") | P0 | Done |
 | Plain-language explanation of each result (templates) | P0 | Done |
 | Questions that cannot be answered are reported as "unsupported" with a reason | P0 | Done |
@@ -80,7 +80,7 @@ Supported operations (the complete v1 catalogue): `describe`, `filter` (list row
 | Feature | Pri | Status |
 |---|---|---|
 | Deterministic chart selection: bar, grouped bar, line, pie, histogram, scatter, correlation heatmap; or none when a table is better | P0 | Done (chart *spec* produced by the backend) |
-| Chart and table rendering in the browser (Recharts) | P0 | **Not started** (Day 6) |
+| Chart and table rendering in the browser (Recharts, loaded on demand) | P0 | Done |
 | "Show the plan" panel; export result as CSV, chart as PNG | P1 | Not started |
 
 ### 5.5 Background jobs
@@ -92,7 +92,7 @@ Supported operations (the complete v1 catalogue): `describe`, `filter` (list row
 | Bounded retries with exponential backoff for temporary failures only | P0 | Done |
 | Recovery of jobs whose worker died; idempotent result storage | P0 | Done |
 | Per-user cap on active jobs (5) | P0 | Done |
-| Job history and retry UI | P0 | **Not started** (Day 6) |
+| Job history and retry UI (History page, per-result page, retry on failure) | P0 | Done |
 | Per-job wall-clock timeout | P1 | Not implemented (operations are fast at the size limits; see architecture.md) |
 
 ### 5.6 Platform
@@ -102,23 +102,16 @@ Supported operations (the complete v1 catalogue): `describe`, `filter` (list row
 | GitHub Actions CI running the backend tests | P0 | Written; not yet run on GitHub |
 | Setup documentation (README) | P0 | Started; to be finished Day 7 |
 | Frontend: auth, dashboard, dataset manager, profile/preview | P0 | Done |
-| Frontend: analysis workspace, results, job history | P0 | **Not started** (Day 6) |
+| Frontend: analysis workspace (Analyze tab), results, job history, redesigned dashboard | P0 | Done |
 | Landing page (GSAP animations), used locally with Log in and deployable to Vercel as a landing-only build | P0 | Done (Vercel deployment itself still to be done by the owner) |
 | Dark mode; job event log | P1 | Not started |
 | Per-user rate limiting; LISTEN/NOTIFY instead of polling; scheduled analyses; saved dashboards | P2 | Not started |
 
-## 6. Example questions (work in demo mode)
+## 6. Two ways to analyse a dataset
 
-- "What is the average units by region?" / "total sales"
-- "Top 5 products by revenue" / "lowest price"
-- "How many rows per category?"
-- "Distribution of age"
-- "Monthly trend of sales" / "weekly trend"
-- "Correlation between height and weight"
-- "Are there missing values?"
-- "Give me a summary of the data"
+**Auto-insights** (no key needed). One click queues up to six analyses picked from the dataset's own columns, for example "Average salary by department", "Salary over time", "Distribution of age", "How the numeric columns relate", "Missing values by column". Which ones appear depends only on the column types, so it works on any data. Each comes back with an explanation and a chart.
 
-With a Groq key the model additionally understands filters ("average salary in Engineering where age is over 30"), sorting, several metrics at once and looser wording.
+**Typed questions** (needs a Groq key). Questions such as "average salary in Engineering where age is over 30", "which region sold the most?" or "top 5 products by revenue" are turned into a plan by the LLM. Filters, sorting and several metrics at once are supported. Questions that can't be answered with the supported analyses come back with a clear reason.
 
 ## 7. Constraints
 
@@ -142,7 +135,7 @@ With a Groq key the model additionally understands filters ("average salary in E
 | 1 | Compose stack, schema + migrations, JWT auth, health endpoints | Done |
 | 2 | CSV upload, validation, dynamic profiler, preview, dataset CRUD | Done |
 | 3 | Plan schema, validator, Pandas executor, chart selection | Done |
-| 4 | Job queue + worker (fenced ownership, retries, recovery), Groq planner, demo planner, jobs API | Done |
+| 4 | Job queue + worker (fenced ownership, retries, recovery), Groq planner, jobs API | Done |
 | 5 | Frontend foundation + landing page: auth, layout, dashboard, dataset manager, upload, profile, preview; frontend container in Compose | Done |
 | 6 | Analysis workspace, status polling, results table, Recharts charts, job history, error/empty states | **Next** |
 | 7 | Vercel deployment check, CI check on GitHub, README, security/edge-case pass, polish, buffer | Pending |
@@ -150,7 +143,7 @@ With a Groq key the model additionally understands filters ("average salary in E
 ## 10. Risks and open items
 
 - **Groq not tested live.** The request follows Groq's documented strict-mode JSON schema, but it has only been tested with a fake client. First task when a key is available: run a few real questions. Groq's model lineup changes; the default `openai/gpt-oss-120b` was verified in the docs on 2026-12-20, and the model name is configurable via `GROQ_MODEL`.
-- **Demo mode is intentionally narrow.** It cannot filter, and unusual phrasing returns an "unsupported" message with examples.
+- **Auto-insights are a fixed set of analysis types.** They adapt to the data but are not free-form; free-form needs a Groq key.
 - **CI has not run on GitHub yet.** It expects Postgres on port 5440 and provisions it itself.
 - **No per-job timeout.** Heavy plans are bounded only by the dataset size limits.
 - **Type inference is heuristic.** A numeric-looking ID column (for example 5-digit zip codes without leading zeros) is typed numeric. European decimal commas (`1,5`) are not parsed as numbers.
@@ -160,5 +153,5 @@ With a Groq key the model additionally understands filters ("average salary in E
 - **Plan:** the structured JSON description of an analysis (operation, columns, filters). The only thing the AI produces.
 - **Profile:** the detected types and statistics for each column of a dataset.
 - **Job:** one queued question about one dataset, with status, attempts and (when done) a result.
-- **Demo mode:** running without a Groq key, using the deterministic keyword planner.
+- **Auto-insights:** analyses generated from a dataset's column types, with no AI involved.
 - **Fencing / lock token:** a per-claim random token that lets only the current owner of a job update it.

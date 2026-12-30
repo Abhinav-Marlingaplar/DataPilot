@@ -2,7 +2,6 @@ import httpx
 import pytest
 import groq
 
-from core.llm.demo_planner import demo_plan
 from core.llm.errors import LlmError, LlmTransientError, Unsupported
 from core.llm.groq_planner import WIRE_SCHEMA, GroqClient, build_prompt, plan_question, wire_to_plan
 from core.plan import PlanValidationError, parse_plan
@@ -10,30 +9,6 @@ from core.schema import ColumnSchema as C
 from core.validator import validate_plan
 
 COLS = [C("region", "categorical"), C("units", "numeric"), C("price", "numeric"), C("sold", "datetime"), C("active", "boolean")]
-
-
-def test_demo_planner_maps_common_questions():
-    cases = {
-        "What is the average units by region?": ("aggregate", {"group_by": ["region"], "metrics": [{"func": "mean", "column": "units"}]}),
-        "total units": ("aggregate", {"group_by": [], "metrics": [{"func": "sum", "column": "units"}]}),
-        "How many rows per region": ("aggregate", {"group_by": ["region"], "metrics": [{"func": "count", "column": None}]}),
-        "Top 3 regions by units": ("top_n", {"group_by": "region", "n": 3, "metric": {"func": "sum", "column": "units"}}),
-        "lowest price": ("top_n", {"group_by": None, "ascending": True}),
-        "distribution of region": ("value_counts", {"column": "region"}),
-        "monthly trend of units": ("time_trend", {"date_column": "sold", "frequency": "M"}),
-        "weekly trend": ("time_trend", {"frequency": "W", "metric": {"func": "count", "column": None}}),
-        "correlation between units and price": ("correlation", {"columns": ["units", "price"]}),
-        "any missing values?": ("missing_values", {"columns": None}),
-        "give me a summary": ("describe", {"columns": None}),
-    }
-    for question, (op, expected) in cases.items():
-        plan = demo_plan(question, COLS)
-        assert plan["operation"] == op and expected.items() <= plan.items(), question
-        validate_plan(parse_plan(plan), COLS)  # every demo plan must also pass the real validator
-    with pytest.raises(Unsupported, match="demo mode"):
-        demo_plan("what is the meaning of life", COLS)
-    with pytest.raises(Unsupported, match="date column"):
-        demo_plan("trend over time", [C("a", "numeric")])
 
 
 class Fake:

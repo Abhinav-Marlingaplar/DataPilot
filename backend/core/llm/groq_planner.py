@@ -111,7 +111,7 @@ def wire_to_plan(w: dict) -> dict:
 
 class GroqClient:
     def __init__(self, api_key: str, model: str, timeout: float = 60, client=None):
-        import groq  # imported lazily so demo mode never needs the SDK
+        import groq  # imported lazily: the SDK is only needed when a question is asked
         self._groq, self.model, self.timeout = groq, model, timeout
         self._client = client or groq.Groq(api_key=api_key, max_retries=0)
 

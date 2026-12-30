@@ -74,7 +74,7 @@ def main() -> None:
     s = get_settings()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    log.info("worker %s started (mode=%s)", WORKER_ID, "demo" if s.demo_mode else f"groq:{s.groq_model}")
+    log.info("worker %s started (mode=%s)", WORKER_ID, f"groq:{s.groq_model}" if s.ai_enabled else "no AI key (auto-insights only)")
     last_reap = 0.0
     while not stop.is_set():
         if time.monotonic() - last_reap > 15:

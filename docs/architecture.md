@@ -17,7 +17,7 @@ A **modular monolith plus one worker process**, with PostgreSQL as the only infr
                      │  /data volume (uploaded CSVs) ◄── read by api + worker       │       │
                      │                                                        worker (Python)│
                      │                                                         │             │
-                     │                                    plan ◄── Groq API ◄──┤ (or demo planner)
+                     │                                    plan ◄── Groq API ◄──┤ (typed questions only)
                      │                                    validate ► Pandas execute ► chart spec
                      └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -45,7 +45,7 @@ DataPilot/
    │  ├─ loader.py profiler.py            CSV -> typed DataFrame + statistics
    │  ├─ schema.py plan.py validator.py   plan format + semantic checks
    │  ├─ executor.py charts.py runner.py  Pandas execution, chart choice, one-call pipeline
-   │  └─ llm/   groq_planner.py demo_planner.py explain.py errors.py
+   │  └─ llm/   groq_planner.py explain.py errors.py
    ├─ worker/    main.py (loop) jobs.py (queue SQL) pipeline.py (one job)
    └─ tests/     unit/ integration/ fixtures.py conftest.py
 ```
@@ -59,7 +59,7 @@ Dependency direction: `app/` and `worker/` import `core/`; `core/` imports neith
 | `users` | `id` uuid, `email` unique (stored lowercase), `password_hash` (bcrypt) |
 | `datasets` | `user_id` FK, `name`, `original_filename`, `file_path` (relative to `DATA_DIR`, server-generated `datasets/<uuid>.csv`), `size_bytes`, `row_count`, `col_count`, `profile` JSONB (`encoding`, `delimiter`, `duplicate_rows`, `missing_cells`) |
 | `dataset_columns` | `dataset_id` FK, `name`, `position`, `inferred_type`, `null_count`, `unique_count`, `stats` JSONB. Stats depend on type (see 4.2). For datetimes `stats.dayfirst` records the detected day/month order so typing is replayed identically at execution. |
-| `analysis_jobs` | `user_id`, `dataset_id`, `question`, `status`, `attempts`, `max_attempts`, `run_after`, `locked_by`, **`lock_token`**, `heartbeat_at`, `last_error`, `error_code`, `mode` (demo/llm), timestamps. CHECK constraint on status. Index `(status, run_after)` for claiming. |
+| `analysis_jobs` | `user_id`, `dataset_id`, `question`, `status`, `attempts`, `max_attempts`, `run_after`, `locked_by`, **`lock_token`**, `heartbeat_at`, `last_error`, `error_code`, `mode` (`llm` for typed questions, `insight` for auto-insights), **`preset_plan`** JSONB (auto-insights carry their plan; no LLM call), timestamps. CHECK constraint on status. Index `(status, run_after)` for claiming. |
 | `analysis_results` | **`job_id` UNIQUE** FK, `plan` JSONB, `result` JSONB (`kind`, `table`, `stats`, `chart`), `explanation`, `model`, `tokens_in/out`, `duration_ms` |
 
 All foreign keys cascade on delete, so deleting a dataset removes its jobs and results; deleting a user removes everything. Uploaded files live on the `appdata` Docker volume, **not** in the database; only their relative path is stored.
@@ -68,6 +68,12 @@ All foreign keys cascade on delete, so deleting a dataset removes its jobs and r
 
 ### 4.1 Loading (`loader.py`)
 Everything is read **as strings** first (`dtype=str`) so nothing is silently reinterpreted (e.g. `02134` keeps its zero). Steps: reject empty or binary (NUL bytes) input; decode (UTF-8/BOM, then cp1252, then latin-1); sniff the delimiter from the first lines; read with `header=None` and take the first row as the header so names are controlled: blank names become `column_N`, duplicates become `name_2`, case-insensitively unique, max 255 chars; strip whitespace; turn NA tokens (`""`, `NA`, `N/A`, `null`, `none`, `nan`, `-`, `?`...) into missing; enforce row and column limits. Ragged rows raise `malformed_csv`. The **same function** is used at upload and at execution, so column names are identical in both places.
+
+### 4.1b Accepted formats (`core/convert.py`)
+Every upload is normalised to **CSV bytes** before anything else happens, so the loader, profiler, executor and storage only ever deal with CSV. CSV and TSV pass through untouched.
+- **Excel `.xlsx`:** the first visible sheet that has data is used (its name is recorded in the dataset profile). Values only (formulas use their last saved result); blank rows are skipped; the first row is the header. Dates become ISO dates, whole numbers lose the `.0`, booleans become true/false. `.xlsm`/`.xls` are rejected. The file is a zip, so the total unzipped size is capped (60 MB) against zip bombs, and rows/columns are capped while reading.
+- **JSON `.json` / `.jsonl`:** an array of objects, an object wrapping one such array, or JSON Lines. Nested objects are flattened into dotted columns (`address.city`, two levels deep); arrays inside a cell are kept as JSON text. A plain array of values becomes a single `value` column.
+- Only the converted CSV is stored (`datasets/<uuid>.csv`); `original_filename` keeps the uploaded name for display, and `profile.source_format` / `profile.sheet` record where it came from. The 5 MB, 200,000-row and 100-column limits apply to the upload and to the converted data.
 
 ### 4.2 Profiling (`profiler.py`)
 Type inference per column, on non-null values, in this order:
@@ -141,11 +147,11 @@ The same plan format comes from either planner.
 4. The model may answer `operation: "unsupported"` with a reason; the job then fails with code `unsupported` and that reason.
 5. API errors are classified: rate limit, connection, timeout and 5xx are *transient* (retried by the queue); auth and other 4xx are *permanent*.
 
-**Demo planner (`demo_planner.py`)**: deterministic keyword rules plus column-name matching (plural-insensitive). Covers missing values, correlation, trends, top/bottom N, summaries, distributions and simple aggregates. No filters. Anything else raises `Unsupported` with example phrasings. Every demo plan passes the real validator (tested).
+**Auto-insights (`core/insights.py`)**: no AI. `suggest_insights(columns, row_count)` looks only at the stored column types and statistics and returns up to 6 `{title, plan}` items, in priority order: a trend (datetime + numeric), average-by-group (categorical + numeric), distribution (numeric), breakdown (categorical), correlation (2+ numeric), missing values (only if any), and a summary. ID-like numeric columns (all values distinct integers) are skipped, and tiny datasets get fewer. `POST /jobs/auto-insights` stores each as a job with `mode="insight"` and the plan in `preset_plan`; the worker runs it through the same validator, executor and chart picker as any other plan. Insights of one batch get staggered `created_at` values so lists (newest first) show the most informative one on top.
 
 **Explanations (`explain.py`)**: fixed templates over the computed result (for example "Computed mean(sales) for each city across 6 rows. Highest: Rome (275); lowest: Oslo (110)."). No second LLM call.
 
-**Mode selection:** the worker uses demo mode whenever `GROQ_API_KEY` is empty; `analysis_results.model` records `demo` or the model name.
+**Planner selection (`worker/pipeline.make_plan`):** a job with a `preset_plan` uses it directly (`model` = `auto-insight`). Otherwise the question goes to Groq; with no key configured the job fails with `llm_error`. `POST /jobs` refuses typed questions up front with `409 ai_not_configured` when there is no key, and `GET /api/v1/meta` tells the UI (`ai_enabled`, accepted extensions, upload limit).
 
 ## 6. Job processing (`backend/worker/`)
 
@@ -166,7 +172,7 @@ Lifecycle: `QUEUED -> PROCESSING -> COMPLETED | FAILED` (a retryable failure ret
 |---|---|
 | `GET /health`, `GET /ready` (no auth, at the root) | liveness; readiness checks the DB |
 | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` | email (lowercased) + password 8-72 bytes; returns `{access_token, token_type, user}` |
-| `POST /datasets` (multipart `file`, optional `name`) | 201 with dataset + columns + profile. 413 too large, 422 invalid CSV, 409 dataset cap. `.csv` and `.tsv` only. |
+| `POST /datasets` (multipart `file`, optional `name`) | 201 with dataset + columns + profile. Accepts `.csv`, `.tsv`, `.xlsx`, `.json`, `.jsonl` (see 4.1b). 413 too large, 422 invalid file, 409 dataset cap. |
 | `GET /datasets`, `GET /datasets/{id}`, `DELETE /datasets/{id}` | list, detail with columns, delete (row + file) |
 | `GET /datasets/{id}/preview?limit&offset` | limit 1-200 (default 50); raw string values, missing as `null` |
 | `POST /jobs` `{dataset_id, question}` | 202; question 3-500 chars; 429 over 5 active jobs |
@@ -194,7 +200,7 @@ Errors always use `{"error": {"code", "message", "details"}}` (401, 404, 409, 41
 | `DB_HOST_PORT`, `API_HOST_PORT` | 5440, 8000 | host ports (change if they clash) |
 | `JWT_SECRET`, `JWT_EXPIRE_MINUTES` | dev default, 720 | token signing |
 | `MAX_UPLOAD_MB`, `MAX_ROWS`, `MAX_COLUMNS`, `MAX_DATASETS_PER_USER` | 5, 200000, 100, 20 | resource limits |
-| `GROQ_API_KEY` | empty | empty means demo mode |
+| `GROQ_API_KEY` | empty | needed for typed questions only; auto-insights work without it |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model id |
 | `SEND_SAMPLE_VALUES` | false | include category labels in LLM prompts |
 | `JOB_MAX_ATTEMPTS`, `JOB_STALE_SECONDS` | 3, 60 | retries and stale threshold |
@@ -213,9 +219,9 @@ docker compose up -d db
 cd backend && python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # bin/ on Linux/macOS
 .venv/Scripts/python -m pytest
 ```
-`conftest.py` drops and recreates the test schema, runs the **real Alembic migrations**, truncates tables between tests, forces demo mode, and points `DATA_DIR` at a temp folder.
+`conftest.py` drops and recreates the test schema, runs the **real Alembic migrations**, truncates tables between tests, forces "no Groq key", and points `DATA_DIR` at a temp folder.
 
-**Test strategy: deliberately small (38 tests).** Unit tests cover the profiler, plan validator, executor (hand-computed expected values, NumPy cross-checks), charts and the LLM modules (with a fake Groq client). Integration tests cover auth, dataset lifecycle and limits, the job queue (concurrent claims, stale recovery, fencing, retries/backoff) and a full API-to-worker-to-result flow. Fixtures in `tests/fixtures.py` come from unrelated domains with deliberately awkward formatting.
+**Test strategy: deliberately small (39 tests).** Unit tests cover the profiler, plan validator, executor (hand-computed expected values, NumPy cross-checks), charts, auto-insights and the LLM modules (with a fake Groq client). Integration tests cover auth, dataset lifecycle and limits, Excel/JSON uploads, the job queue (concurrent claims, stale recovery, fencing, retries/backoff) and a full API-to-worker-to-result flow. Fixtures in `tests/fixtures.py` come from unrelated domains with deliberately awkward formatting.
 
 ## 11. Conventions and gotchas
 
@@ -230,22 +236,31 @@ cd backend && python -m venv .venv && .venv/Scripts/pip install -r requirements.
 
 React 19 + Vite + TypeScript + Tailwind v4 + GSAP (with ScrollTrigger) + React Router. Served by nginx in the `frontend` container (port 3000), which also proxies `/api/` to the API so the browser uses one origin.
 
-- **Routes:** `/` landing page, `/login`, `/register`, then (login required) `/app` dashboard, `/app/datasets`, `/app/datasets/:id` (profile + preview tabs). Unknown paths redirect to `/`. Day 6 adds the analysis workspace and job history under `/app`.
+- **Routes:** `/` landing page, `/login`, `/register`, then (login required) `/app` dashboard, `/app/datasets`, `/app/datasets/:id` (**Analyze**, Profile and Preview tabs), `/app/jobs` (history) and `/app/jobs/:id` (one result, shareable). Unknown paths redirect to `/`.
 - **One landing page, two builds.** `npm run build` is the local app: the landing page offers *Try the app / Log in* (or *Open the app* when signed in). `npm run build:landing` (`vite build --mode landing`, flag `VITE_LANDING_ONLY=true` from `.env.landing`) is the public Vercel build: only the landing page, with *Watch the demo* and *View source* buttons; no login, no API calls. `frontend/vercel.json` points Vercel at that build (set the Vercel project root to `frontend`). The GitHub link comes from `VITE_REPO_URL`.
 - **Structure:** `src/lib` (api client with token storage and automatic sign-out on 401, auth context, `useLoad` data hook, `motion.ts` GSAP helpers, formatters, types mirroring the API), `src/components` (UI kit, layout, upload zone), `src/pages` (auth, dashboard, datasets, dataset detail), `src/landing` (hero with a looping product demo, sections).
 - **Branding:** the logo files live in `frontend/public/` (`datapilot-horizontal.svg` = icon + wordmark, used by the `Logo` component in the nav, sidebar, auth pages and footer; `datapilot-icon.svg` = the mark alone, used as the favicon). The wordmark is outlined paths, so it needs no font. The supplied wordmark is black + blue, so it is meant for light backgrounds only.
 - **Design system:** light, minimal. Warm off-white canvas, near-black ink, one indigo accent, hairline borders, soft shadows, Inter (self-hosted via fontsource). Tokens live in `src/index.css` (`@theme`).
 - **Motion:** GSAP on the landing page (word-by-word hero reveal, typed-question demo, scroll-scrubbed progress and code reveal, count-ups, parallax); in the app, staggered entrances (`<Page>` + `data-enter`), count-up stats, skeleton loaders, and CSS hover/press transitions. Elements that GSAP reveals are hidden by CSS only when `prefers-reduced-motion: no-preference`, so reduced-motion users see everything with no animation.
-- **Landing sections** (a personal project showcase, not a sales page): hero (looping demo), domain marquee, "project at a glance" stats, **demo video**, one **How it works** section (`landing/Architecture.tsx`: animated component diagram, SVG with a stacked fallback on mobile, followed by the 8-step pipeline), capabilities, safe-by-design explainer, and the **setup guide** with copy buttons (`landing/Setup.tsx`). Background: fixed aurora + fading grid + grain (`components/Backdrop.tsx`), used softer inside the app.
+- **Landing sections** (a personal project showcase, not a sales page): hero (looping demo), domain marquee, "project at a glance" stats, **demo video**, one **How it works** section (`landing/Architecture.tsx`: animated component diagram, SVG with a stacked fallback on mobile, followed by the 8-step pipeline), safe-by-design explainer, and the **setup guide** with copy buttons (`landing/Setup.tsx`). Background: fixed aurora + fading grid + grain (`components/Backdrop.tsx`), used softer inside the app.
 - **Demo video:** set `VITE_DEMO_VIDEO_URL` to a YouTube or Vimeo link (embedded via youtube-nocookie / Vimeo `dnt`) or to a file (put `demo.mp4` in `frontend/public/` and use `/demo.mp4`). Optional `VITE_DEMO_VIDEO_POSTER` image. Empty shows a "coming soon" poster. The video only loads when the visitor clicks play. For Vercel, add the variable in the project settings (or in `frontend/.env.landing`); for the local Docker build it must be present at build time (e.g. in `frontend/.env`).
 - **Dev:** `cd frontend && npm install && npm run dev` (Vite on 5173, proxying `/api` to localhost:8000).
 - **Verification so far:** type check, both production builds, and a headless-browser walkthrough (landing, register, upload, profile, preview, mobile) with no console errors. There are no automated frontend tests, by choice (see section 10).
 
+## 11c. Analysis workspace and dashboard (frontend)
+
+- **Analyze tab** (`/app/datasets/:id`, default): an *Ask* bar (typed question, disabled with a hint when the server has no Groq key) plus an *Auto-insights* button, then every analysis of that dataset as a stacked `ResultCard`. `useJobs` polls every 1.5 s while any job is queued or processing.
+- **`ResultCard`** (`components/ResultCard.tsx`): live progress (Queued, Analyzing, Done), then the explanation, the chart, a collapsible table and a "How this was computed" panel (the exact plan, model or "chosen from your columns", rows used). Failed jobs show a plain-language reason and a Retry button (not for "unsupported").
+- **Charts** (`components/ChartView.tsx`, Recharts, lazy-loaded): bar (horizontal when long), grouped bar, line, donut, histogram, scatter, and a custom heatmap grid for correlations, all driven by the backend's chart spec. Axis numbers are compacted (`100K`).
+- **History** (`/app/jobs`): filterable list (All / Completed / Running / Failed) with retry; each row opens `/app/jobs/:id`.
+- **Dashboard** (`pages/Dashboard.tsx`): only components that earn their place. *Ask about your data* (dataset picker + the same Ask bar; sends you to the Analyze tab), *Continue where you left off* (latest completed result, compact), *Recent activity* (last six, failures with Retry), *Needs attention* (only when a dataset has 5%+ empty cells or duplicate rows), and a *Getting started* checklist that disappears after the first result. A brand-new account sees a single upload card.
+- **Backend support:** `JobOut.dataset_name`, `DatasetOut.missing_cells/duplicate_rows`, `GET /jobs?dataset_id=`, `POST /jobs/auto-insights`, `GET /meta`.
+
 ## 12. Handover: state and next steps
 
-**Done and verified:** everything in `backend/` (auth, datasets, engine, queue, worker, planners), Compose for db/api/worker, CI workflow file, 38 passing tests, and a real end-to-end run in the containers (upload, queue, worker, result with chart and explanation).
+**Done and verified:** everything in `backend/` (auth, datasets, engine, queue, worker, planners), Compose for db/api/worker, CI workflow file, 39 passing tests, and a real end-to-end run in the containers (upload, queue, worker, result with chart and explanation).
 
-**Day 5 (done): frontend foundation and landing page**, see section 11b. Add Recharts when starting Day 6.
+**Days 5 and 6 (done): frontend, landing page, analysis workspace**, see sections 11b and 11c.
 
 **Next (Day 6):** analysis workspace (question box, create a job, poll `GET /jobs/{id}` every 1-2 s until COMPLETED or FAILED), results view (explanation, table with the `truncated` note, chart from the `chart` spec: `bar`, `line`, `pie`, `histogram`, `scatter`, `heatmap` per the contract in 4.6, optional "show plan"), job history with retry, empty/loading/error states.
 

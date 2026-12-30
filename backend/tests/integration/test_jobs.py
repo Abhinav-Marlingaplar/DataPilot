@@ -4,16 +4,27 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.db import SessionLocal, engine
+from app.models import AnalysisJob
 from core.llm.errors import LlmTransientError, Unsupported
 from tests.unit.helpers import SALES
 from worker import jobs, main, pipeline
 
-PAYLOAD = dict(plan={}, result={"x": 1}, explanation="ok", model="demo", tokens_in=0, tokens_out=0, duration_ms=1)
+PAYLOAD = dict(plan={}, result={"x": 1}, explanation="ok", model="auto-insight", tokens_in=0, tokens_out=0, duration_ms=1)
+PRESET = {"operation": "aggregate", "group_by": ["region"], "metrics": [{"func": "mean", "column": "units"}]}
 
 
-def make_job(client, headers, question="average units by region") -> str:
-    ds = client.post("/api/v1/datasets", headers=headers, files={"file": ("s.csv", SALES, "text/csv")}).json()
-    return client.post("/api/v1/jobs", headers=headers, json={"dataset_id": ds["id"], "question": question}).json()["id"]
+def upload_sales(client, headers) -> str:
+    return client.post("/api/v1/datasets", headers=headers, files={"file": ("s.csv", SALES, "text/csv")}).json()["id"]
+
+
+def make_job(client, headers) -> str:
+    """Exactly one queued job with a preset plan (inserted directly, so tests control how many jobs exist)."""
+    ds_id, user = upload_sales(client, headers), client.get("/api/v1/auth/me", headers=headers).json()
+    with SessionLocal() as db:
+        job = AnalysisJob(user_id=user["id"], dataset_id=ds_id, question="Average units by region", mode="insight", preset_plan=PRESET)
+        db.add(job)
+        db.commit()
+        return str(job.id)
 
 
 def sql(q: str):
@@ -81,28 +92,36 @@ def test_retries_backoff_and_permanent_failures(client, auth, monkeypatch):
     assert state() == "FAILED/3/worker_lost"
 
 
-def test_job_api_end_to_end_in_demo_mode(client, auth, monkeypatch):
+def test_job_api_end_to_end_auto_insights_and_questions(client, auth, monkeypatch):
     a, b = auth("a@example.com"), auth("b@example.com")
-    job_id = make_job(client, a)
-    assert client.get(f"/api/v1/jobs/{job_id}", headers=a).json()["status"] == "QUEUED"
-    assert client.get(f"/api/v1/jobs/{job_id}/result", headers=a).status_code == 409  # not ready
+    meta = client.get("/api/v1/meta").json()
+    assert meta["ai_enabled"] is False and ".xlsx" in meta["accepted_extensions"] and meta["max_upload_mb"] == 5
+    ds_id = upload_sales(client, a)
 
-    assert main.process_one() is True and main.process_one() is False  # worker handles it; queue now empty
-    job = client.get(f"/api/v1/jobs/{job_id}", headers=a).json()
-    assert job["status"] == "COMPLETED" and job["mode"] == "demo" and job["attempts"] == 1
-    r = client.get(f"/api/v1/jobs/{job_id}/result", headers=a).json()
-    assert r["model"] == "demo" and r["plan"]["operation"] == "aggregate" and r["kind"] == "aggregate"
-    assert r["table"]["rows"] == [["East", 5.5], ["North", 7.5], ["South", 7.0]] and r["chart"]["type"] == "bar"
-    assert "Highest: North" in r["explanation"]
-    assert [j["id"] for j in client.get("/api/v1/jobs", headers=a).json()] == [job_id]
+    # typed questions need a Groq key; auto-insights do not
+    r = client.post("/api/v1/jobs", headers=a, json={"dataset_id": ds_id, "question": "average units by region"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "ai_not_configured"
+    created = client.post("/api/v1/jobs/auto-insights", headers=a, json={"dataset_id": ds_id}).json()
+    assert 3 <= len(created) <= 6
+    assert all(j["status"] == "QUEUED" and j["mode"] == "insight" and j["dataset_name"] == "s" for j in created)
+    job_id = created[0]["id"]
+    assert client.get(f"/api/v1/jobs/{job_id}/result", headers=a).status_code == 409  # not ready yet
 
-    for path in ("", "/result"):  # another user sees nothing
+    while main.process_one():  # the worker handles every queued insight
+        pass
+    listed = client.get(f"/api/v1/jobs?dataset_id={ds_id}", headers=a).json()
+    assert len(listed) == len(created) and {j["status"] for j in listed} == {"COMPLETED"}
+    results = [client.get(f"/api/v1/jobs/{j['id']}/result", headers=a).json() for j in created]
+    assert all(r["model"] == "auto-insight" and r["explanation"] for r in results)
+    assert any(r["chart"] for r in results)  # at least some insights come with a chart
+
+    # with a key configured, a typed question is queued as an LLM job; isolation and the per-user cap still hold
+    monkeypatch.setattr(get_settings(), "groq_api_key", "test-key")
+    q = client.post("/api/v1/jobs", headers=a, json={"dataset_id": ds_id, "question": "which region sold most?"})
+    assert q.status_code == 202 and q.json()["mode"] == "llm"
+    for path in ("", "/result"):
         assert client.get(f"/api/v1/jobs/{job_id}{path}", headers=b).status_code == 404
     assert client.get("/api/v1/jobs", headers=b).json() == []
-    ds_id = client.get("/api/v1/datasets", headers=a).json()[0]["id"]
     assert client.post("/api/v1/jobs", headers=b, json={"dataset_id": ds_id, "question": "summary"}).status_code == 404
-
-    monkeypatch.setattr(get_settings(), "max_active_jobs_per_user", 1)  # per-user active job cap
-    body = {"dataset_id": ds_id, "question": "give me a summary"}
-    assert client.post("/api/v1/jobs", headers=a, json=body).status_code == 202
-    assert client.post("/api/v1/jobs", headers=a, json=body).status_code == 429
+    monkeypatch.setattr(get_settings(), "max_active_jobs_per_user", 1)
+    assert client.post("/api/v1/jobs/auto-insights", headers=a, json={"dataset_id": ds_id}).status_code == 429

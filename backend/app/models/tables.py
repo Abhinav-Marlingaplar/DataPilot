@@ -59,6 +59,14 @@ class Dataset(Base):
         back_populates="dataset", cascade="all, delete-orphan", order_by="DatasetColumn.position"
     )
 
+    @property
+    def missing_cells(self) -> int:
+        return int(self.profile.get("missing_cells", 0))
+
+    @property
+    def duplicate_rows(self) -> int:
+        return int(self.profile.get("duplicate_rows", 0))
+
 
 class DatasetColumn(Base):
     __tablename__ = "dataset_columns"
@@ -98,10 +106,17 @@ class AnalysisJob(Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(String(50))
-    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="llm")
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="llm")  # "llm" (typed question) or "insight"
+    preset_plan: Mapped[dict | None] = mapped_column(JSONB)  # auto-insights arrive with their plan; no LLM needed
     created_at: Mapped[datetime] = _now()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    dataset: Mapped[Dataset] = relationship(lazy="joined", viewonly=True)
+
+    @property
+    def dataset_name(self) -> str | None:
+        return self.dataset.name if self.dataset else None
 
 
 class AnalysisResult(Base):

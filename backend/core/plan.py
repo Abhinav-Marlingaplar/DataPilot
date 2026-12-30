@@ -1,4 +1,4 @@
-"""The analysis plan: the only thing the LLM (or demo planner) produces. Pure data, never code.
+"""The analysis plan: the only thing the LLM (or the auto-insights generator) produces. Pure data, never code.
 
 Eight operations. Every plan may carry up to 5 row filters that are applied before the operation."""
 from typing import Annotated, Literal, Union

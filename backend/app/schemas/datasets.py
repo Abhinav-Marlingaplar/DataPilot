@@ -22,6 +22,8 @@ class DatasetOut(BaseModel):
     size_bytes: int
     row_count: int
     col_count: int
+    missing_cells: int
+    duplicate_rows: int
     created_at: datetime
 
 
