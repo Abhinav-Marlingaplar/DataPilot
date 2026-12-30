@@ -3,12 +3,7 @@ import { buttonStyles, cx } from "../components/ui";
 import { LANDING_ONLY, REPO_URL } from "../lib/config";
 
 const ICONS = {
-  upload: "M12 16V4m0 0L8 8m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3",
   sparkle: "M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM19 15l.7 1.8L21.5 17.5l-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7L19 15z",
-  chart: "M4 19V5m0 14h16M8 15v-4m4 4V8m4 7v-2",
-  shield: "M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3zM9 12l2 2 4-4",
-  database: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zm0 0v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6m-16 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
-  table: "M4 5h16v14H4zM4 10h16M10 5v14",
   lock: "M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z",
   check: "M5 12l4 4L19 7",
   arrow: "M5 12h14m-6-6l6 6-6 6",

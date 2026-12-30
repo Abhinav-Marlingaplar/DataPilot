@@ -1,98 +1,171 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import AskBar from "../components/AskBar";
+import ResultCard from "../components/ResultCard";
 import UploadZone from "../components/UploadZone";
-import { buttonStyles, Card, CountUp, EmptyState, ErrorBanner, Page, PageLoader, StatCard, StatusBadge } from "../components/ui";
-import { useAuth } from "../lib/auth";
+import { Card, cx, ErrorBanner, Page, PageLoader } from "../components/ui";
 import { api } from "../lib/api";
-import { fmtDate, fmtNumber } from "../lib/format";
+import { fmtNumber, greeting, timeAgo } from "../lib/format";
+import type { Dataset, Job } from "../lib/types";
+import { useJobs } from "../lib/useJobs";
 import { useLoad } from "../lib/useLoad";
 
-const ICON = {
-  datasets: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zm0 0v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6m-16 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
-  rows: "M4 5h16v14H4zM4 10h16M4 15h16",
-  done: "M5 12l4 4L19 7",
-};
+const DOT: Record<string, string> = { COMPLETED: "bg-emerald-400", FAILED: "bg-rose-400", PROCESSING: "bg-sky-400", QUEUED: "bg-slate-300" };
+
+function Check({ done }: { done: boolean }) {
+  return (
+    <span className={cx("flex size-6 shrink-0 items-center justify-center rounded-full text-white transition-colors duration-500", done ? "bg-gradient-to-br from-indigo-500 to-violet-500 shadow-soft" : "bg-slate-100 ring-1 ring-inset ring-slate-200")}>
+      {done && <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l4 4L19 7" /></svg>}
+    </span>
+  );
+}
+
+/** First run only: where you are and what comes next. Disappears once you have a result. */
+function Checklist({ uploaded, analyzed }: { uploaded: boolean; analyzed: boolean }) {
+  const steps = [
+    { label: "Upload a dataset", done: uploaded },
+    { label: "Run an analysis", hint: "Auto-insights or your own question", done: analyzed },
+    { label: "See your first result", done: false },
+  ];
+  return (
+    <Card className="animate-page p-5">
+      <h2 className="text-sm font-semibold text-slate-900">Getting started</h2>
+      <ol className="mt-4 space-y-3.5">
+        {steps.map((s) => (
+          <li key={s.label} className="flex items-start gap-3">
+            <Check done={s.done} />
+            <div className="-mt-0.5">
+              <p className={cx("text-sm font-medium", s.done ? "text-slate-400 line-through decoration-slate-300" : "text-slate-800")}>{s.label}</p>
+              {s.hint && !s.done && <p className="text-xs text-slate-400">{s.hint}</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+/** Data-quality warnings, only when there is something worth saying. */
+function NeedsAttention({ datasets }: { datasets: Dataset[] }) {
+  const items = datasets.flatMap((d) => {
+    const out: { id: string; text: string; weight: number }[] = [];
+    const missing = (d.missing_cells / Math.max(1, d.row_count * d.col_count)) * 100;
+    if (missing >= 5) out.push({ id: d.id, text: `${d.name}: ${fmtNumber(missing, 0)}% of cells are empty`, weight: missing });
+    if (d.duplicate_rows > 0 && d.duplicate_rows / Math.max(1, d.row_count) >= 0.01)
+      out.push({ id: d.id, text: `${d.name}: ${fmtNumber(d.duplicate_rows, 0)} duplicate rows`, weight: 5 });
+    return out;
+  }).sort((a, b) => b.weight - a.weight).slice(0, 3);
+  if (items.length === 0) return null;
+
+  return (
+    <Card className="animate-page overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50/60 px-5 py-3">
+        <svg className="size-4 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" /></svg>
+        <h2 className="text-sm font-semibold text-slate-900">Needs attention</h2>
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {items.map((i) => (
+          <li key={i.text}>
+            <Link to={`/app/datasets/${i.id}?tab=profile`} className="group flex items-center justify-between gap-3 px-5 py-3 text-sm text-slate-600 transition-colors hover:bg-slate-50">
+              <span className="min-w-0 truncate">{i.text}</span>
+              <span className="shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-indigo-500">→</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function RecentActivity({ jobs, onChanged }: { jobs: Job[]; onChanged: () => void }) {
+  return (
+    <Card className="animate-page">
+      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+        <h2 className="text-sm font-semibold text-slate-900">Recent activity</h2>
+        <Link to="/app/jobs" className="text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500">View all</Link>
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {jobs.slice(0, 6).map((j) => (
+          <li key={j.id} className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-slate-50">
+            <span className={cx("size-2 shrink-0 rounded-full", DOT[j.status], j.status === "PROCESSING" && "animate-pulse")} />
+            <Link to={`/app/jobs/${j.id}`} className="min-w-0 flex-1">
+              <p className="truncate text-sm text-slate-800">{j.question}</p>
+              <p className="truncate text-xs text-slate-400">{j.dataset_name} · {timeAgo(j.created_at)}</p>
+            </Link>
+            {j.status === "FAILED" && j.error_code !== "unsupported" && (
+              <button onClick={() => api.retryJob(j.id).then(onChanged)} className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50">Retry</button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function AskLauncher({ datasets, defaultId }: { datasets: Dataset[]; defaultId: string }) {
+  const navigate = useNavigate();
+  const [id, setId] = useState(defaultId);
+  return (
+    <Card className="p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-900">Ask about your data</h2>
+        <label className="flex items-center gap-2 text-sm text-slate-500">
+          Dataset
+          <select value={id} onChange={(e) => setId(e.target.value)}
+            className="max-w-[14rem] truncate rounded-lg border-0 bg-white py-1.5 pl-3 pr-8 text-sm font-medium text-slate-800 shadow-soft ring-1 ring-inset ring-slate-200 transition-shadow hover:ring-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <AskBar key={id} datasetId={id} onStarted={() => navigate(`/app/datasets/${id}`)} />
+    </Card>
+  );
+}
 
 export default function Dashboard() {
-  const { user } = useAuth();
   const datasets = useLoad(() => api.listDatasets());
-  const jobs = useLoad(() => api.listJobs(200));
-
+  const jobs = useJobs(undefined, 200);
   if (datasets.loading || jobs.loading) return <PageLoader />;
+
   const ds = datasets.data ?? [];
   const js = jobs.data ?? [];
+  const latest = js.find((j) => j.status === "COMPLETED");
+  const summary = ds.length === 0
+    ? "Upload a dataset to get started."
+    : [`${ds.length} dataset${ds.length === 1 ? "" : "s"}`, `${js.length} analys${js.length === 1 ? "is" : "es"}`, js[0] && `last run ${timeAgo(js[0].created_at)}`].filter(Boolean).join(" · ");
 
   return (
     <Page>
-      <div data-enter className="relative mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-600 px-7 py-8 text-white shadow-[0_30px_80px_-35px_rgba(79,70,229,0.75)] ring-1 ring-white/10 sm:px-9">
-        <div className="pointer-events-none absolute inset-0 opacity-25 [background-image:linear-gradient(to_right,rgb(255_255_255/0.25)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255/0.25)_1px,transparent_1px)] [background-size:40px_40px] [mask-image:radial-gradient(ellipse_at_top_right,#000_20%,transparent_70%)]" />
-        <div className="pointer-events-none absolute -right-16 -top-20 size-72 rounded-full bg-sky-300/25 blur-3xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-6">
-          <div>
-            <p className="text-sm font-medium text-indigo-100">Welcome back{user ? `, ${user.email.split("@")[0]}` : ""}</p>
-            <h1 className="mt-1 text-balance text-3xl font-semibold tracking-tight">What would you like to learn from your data?</h1>
-            <p className="mt-2 max-w-lg text-indigo-100/90">Upload a CSV and DataPilot profiles every column instantly: types, gaps and statistics.</p>
-          </div>
-          <Link to="/app/datasets" className={`${buttonStyles("secondary")} !bg-white !text-indigo-700 !ring-0 hover:!bg-indigo-50`}>
-            Upload a dataset
-          </Link>
-        </div>
+      <div data-enter className="mb-8">
+        <h1 className="bg-gradient-to-br from-slate-900 to-slate-600 bg-clip-text pb-0.5 text-3xl font-semibold tracking-tight text-transparent">{greeting()}</h1>
+        <p className="mt-1.5 text-[15px] text-slate-500">{summary}</p>
       </div>
       <ErrorBanner message={datasets.error ?? jobs.error} />
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Datasets" icon={ICON.datasets} value={<CountUp value={ds.length} />} />
-        <StatCard label="Total rows" icon={ICON.rows} value={<CountUp value={ds.reduce((n, d) => n + d.row_count, 0)} />} hint="across all datasets" />
-        <StatCard label="Analyses completed" icon={ICON.done} value={<CountUp value={js.filter((j) => j.status === "COMPLETED").length} />} />
-      </div>
-
       {ds.length === 0 ? (
-        <div data-enter className="mt-8">
-          <Card className="p-7">
-            <h2 className="text-lg font-semibold">Upload your first dataset</h2>
-            <p className="mb-5 mt-1 text-sm text-slate-500">DataPilot detects every column's type automatically and shows you a profile.</p>
+        <div data-enter className="mx-auto max-w-2xl">
+          <Card className="p-8">
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900">Let's analyze your first dataset</h2>
+            <p className="mb-6 mt-1.5 text-[15px] text-slate-500">Upload a spreadsheet and DataPilot profiles every column. Then ask questions or generate auto-insights with charts.</p>
             <UploadZone />
           </Card>
         </div>
       ) : (
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
-          <div data-enter>
-            <Card className="h-full">
-              <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-                <h2 className="text-base font-semibold">Recent datasets</h2>
-                <Link to="/app/datasets" className="text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500">View all</Link>
-              </div>
-              <ul className="divide-y divide-slate-100">
-                {ds.slice(0, 5).map((d) => (
-                  <li key={d.id}>
-                    <Link to={`/app/datasets/${d.id}`} className="group flex items-center justify-between px-6 py-3.5 transition-colors hover:bg-slate-50">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-slate-900 transition-colors group-hover:text-indigo-600">{d.name}</p>
-                        <p className="text-xs text-slate-500">{fmtNumber(d.row_count, 0)} rows · {d.col_count} columns</p>
-                      </div>
-                      <span className="ml-3 shrink-0 text-xs text-slate-400">{fmtDate(d.created_at)}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </Card>
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+          <div data-enter className="space-y-6">
+            <AskLauncher datasets={ds} defaultId={js[0]?.dataset_id ?? ds[0].id} />
+            {latest && (
+              <section className="animate-page">
+                <h2 className="mb-3 text-sm font-semibold text-slate-500">Continue where you left off</h2>
+                <ResultCard job={latest} compact />
+              </section>
+            )}
           </div>
-          <div data-enter>
-            <Card className="h-full">
-              <div className="border-b border-slate-100 px-6 py-4"><h2 className="text-base font-semibold">Recent analyses</h2></div>
-              {js.length === 0 ? (
-                <EmptyState title="No analyses yet" text="Questions you ask about your data will appear here." />
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {js.slice(0, 5).map((j) => (
-                    <li key={j.id} className="flex items-center justify-between gap-3 px-6 py-3.5">
-                      <p className="truncate text-sm text-slate-700">{j.question}</p>
-                      <StatusBadge status={j.status} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          </div>
+          <aside data-enter className="space-y-6">
+            {!latest && <Checklist uploaded analyzed={js.length > 0} />}
+            <NeedsAttention datasets={ds} />
+            {js.length > 0 && <RecentActivity jobs={js} onChanged={jobs.reload} />}
+          </aside>
         </div>
       )}
     </Page>

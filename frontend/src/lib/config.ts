@@ -21,3 +21,7 @@ export function videoSource(url: string): { kind: "embed" | "file"; src: string 
   if (vimeo) return { kind: "embed", src: `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1&dnt=1` };
   return { kind: "file", src: url };
 }
+
+/** File types the upload accepts (mirrors the backend; the server is the real gatekeeper). */
+export const ACCEPTED_FILES = ".csv,.tsv,.xlsx,.json,.jsonl";
+export const ACCEPTED_HINT = "CSV, TSV, Excel or JSON";

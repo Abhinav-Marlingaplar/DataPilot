@@ -37,7 +37,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
       <div className="animate-page glow-border w-full max-w-sm rounded-[1.6rem] p-px shadow-[0_30px_80px_-30px_rgba(79,70,229,0.45)]">
       <div className="rounded-[1.55rem] bg-white/90 p-8 backdrop-blur-xl">
         <h1 className="text-2xl font-semibold tracking-tight">{isLogin ? "Welcome back" : "Create your account"}</h1>
-        <p className="mt-1.5 text-sm text-slate-500">{isLogin ? "Sign in to ask questions about your data." : "Upload a CSV and start asking questions."}</p>
+        <p className="mt-1.5 text-sm text-slate-500">{isLogin ? "Sign in to ask questions about your data." : "Upload a file and start exploring your data."}</p>
         <form onSubmit={submit} className="mt-7 space-y-4">
           <div>
             <label htmlFor="email" className="text-sm font-medium text-slate-700">Email</label>

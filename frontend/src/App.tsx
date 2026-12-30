@@ -7,6 +7,8 @@ import AuthPage from "./pages/AuthPage";
 import Dashboard from "./pages/Dashboard";
 import DatasetDetail from "./pages/DatasetDetail";
 import Datasets from "./pages/Datasets";
+import History from "./pages/History";
+import JobDetail from "./pages/JobDetail";
 
 function Home() {
   const { user } = useAuth();
@@ -28,6 +30,8 @@ export default function App() {
             <Route index element={<Dashboard />} />
             <Route path="datasets" element={<Datasets />} />
             <Route path="datasets/:id" element={<DatasetDetail />} />
+            <Route path="jobs" element={<History />} />
+            <Route path="jobs/:id" element={<JobDetail />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

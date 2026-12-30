@@ -23,15 +23,15 @@ function CodeBlock({ lines }: { lines: string[] }) {
 }
 
 const STEPS: { title: string; text: React.ReactNode; code?: string[] }[] = [
-  { title: "Install Docker Desktop", text: <>That's the only requirement. A free <span className="font-medium text-slate-700">Groq API key</span> is optional: without one, DataPilot runs in an offline demo mode.</> },
+  { title: "Install Docker Desktop", text: <>That's the only requirement. A free <span className="font-medium text-slate-700">Groq API key</span> is needed only for typed questions. Auto-insights work without one.</> },
   { title: "Clone the repository", text: "Get the source code.", code: [`git clone ${REPO_URL}.git`, "cd DataPilot"] },
   { title: "Create your settings file", text: <>Defaults work as-is. To use the LLM planner, add your key as <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px]">GROQ_API_KEY</code> in <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px]">.env</code>.</>, code: ["cp .env.example .env"] },
   { title: "Start everything", text: "Builds and starts PostgreSQL, the API, the worker and the frontend. Database migrations run automatically.", code: ["docker compose up --build"] },
-  { title: "Open the app", text: <>Go to <span className="font-medium text-slate-700">http://localhost:3000</span>, create an account, upload a CSV and ask a question. API docs live at <span className="font-medium text-slate-700">http://localhost:8000/docs</span>.</> },
+  { title: "Open the app", text: <>Go to <span className="font-medium text-slate-700">http://localhost:3000</span>, create an account, upload a file and generate auto-insights. API docs live at <span className="font-medium text-slate-700">http://localhost:8000/docs</span>.</> },
 ];
 
 const CONFIG: [string, string][] = [
-  ["GROQ_API_KEY", "empty = demo mode"],
+  ["GROQ_API_KEY", "needed for typed questions"],
   ["GROQ_MODEL", "openai/gpt-oss-120b"],
   ["MAX_UPLOAD_MB", "5"],
   ["JWT_SECRET", "set a real value"],

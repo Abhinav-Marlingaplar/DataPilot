@@ -1,49 +1,7 @@
 import { useRef } from "react";
 import { REPO_URL } from "../lib/config";
 import { ScrollTrigger, useGsap } from "../lib/motion";
-import { Card } from "../components/ui";
-import { Icon, SectionHeading, type IconName } from "./parts";
-
-const FEATURES: { icon: IconName; title: string; text: string }[] = [
-  { icon: "database", title: "Works on any CSV", text: "Healthcare, sports, IoT, HR, server logs. DataPilot reads your columns as they are, with no setup and no schema." },
-  { icon: "table", title: "Instant profiling", text: "Types, missing values, unique counts and statistics for every column, the moment you upload." },
-  { icon: "sparkle", title: "Ask in plain English", text: "“Top 5 products by revenue” or “monthly trend of sales”. No formulas, no code." },
-  { icon: "shield", title: "Numbers you can trust", text: "Every figure is calculated by Pandas from your data. The AI never does the math." },
-  { icon: "chart", title: "The right chart, automatically", text: "Bars, lines, pies, histograms, scatter plots and heatmaps, chosen from the shape of your result." },
-  { icon: "lock", title: "Private by default", text: "Runs on your machine. The AI sees column names and summary statistics, never your rows." },
-];
-
-/** Feeds the cursor position to the .spotlight effect on the card under the pointer. */
-function trackPointer(e: React.PointerEvent<HTMLElement>) {
-  const card = e.currentTarget.firstElementChild as HTMLElement | null;
-  if (!card) return;
-  const r = card.getBoundingClientRect();
-  card.style.setProperty("--x", `${e.clientX - r.left}px`);
-  card.style.setProperty("--y", `${e.clientY - r.top}px`);
-}
-
-export function Features() {
-  return (
-    <section id="features" className="scroll-mt-24 py-24">
-      <div className="mx-auto max-w-6xl px-5">
-        <SectionHeading eyebrow="Capabilities" title="What DataPilot can do" text="The main features, all implemented and tested in this project." />
-        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {FEATURES.map((f) => (
-            <div key={f.title} data-reveal className="h-full" onPointerMove={trackPointer}>
-              <Card hover className="spotlight group h-full p-6">
-                <div className="flex size-11 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/10 to-violet-500/10 text-indigo-600 ring-1 ring-inset ring-indigo-500/15 transition-all duration-300 group-hover:rotate-3 group-hover:scale-110 group-hover:from-indigo-500 group-hover:to-violet-500 group-hover:text-white">
-                  <Icon name={f.icon} />
-                </div>
-                <h3 className="mt-5 text-lg font-semibold text-slate-900">{f.title}</h3>
-                <p className="mt-2 leading-relaxed text-slate-500">{f.text}</p>
-              </Card>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
+import { Icon } from "./parts";
 
 const PLAN: [string, string][] = [
   ["0", "{"],
@@ -81,7 +39,7 @@ export function Explainer() {
             {[
               ["The AI writes a plan, never code", "No SQL, no Python, nothing arbitrary is ever executed."],
               ["Every plan is checked first", "Column names and types are validated against your real data before anything runs."],
-              ["The AI never sees your rows", "Only column names and summary statistics are shared, and you can run without an AI key at all."],
+              ["The AI never sees your rows", "Only column names and summary statistics are shared. Auto-insights don't use an AI at all."],
             ].map(([t, d]) => (
               <li key={t} data-reveal className="flex gap-3">
                 <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600"><Icon name="check" className="size-3.5" /></span>
@@ -162,7 +120,7 @@ export function Footer() {
           <p className="mt-1">A personal project: AI-assisted data analysis that runs on your machine.</p>
         </div>
         <nav className="flex flex-wrap gap-6">
-          {[["Demo", "#demo"], ["How it works", "#architecture"], ["Features", "#features"], ["Setup", "#setup"]].map(([l, h]) => (
+          {[["Demo", "#demo"], ["How it works", "#architecture"], ["Setup", "#setup"]].map(([l, h]) => (
             <a key={h} href={h} className="transition-colors hover:text-indigo-600">{l}</a>
           ))}
           <a href={REPO_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-indigo-600">GitHub</a>

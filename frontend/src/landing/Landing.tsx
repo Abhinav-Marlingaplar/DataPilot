@@ -7,10 +7,10 @@ import Hero from "./Hero";
 import { Architecture } from "./Architecture";
 import { Ctas, GitHubMark } from "./parts";
 import { Setup } from "./Setup";
-import { Explainer, Features, Footer, Stats } from "./Sections";
+import { Explainer, Footer, Stats } from "./Sections";
 import { DemoVideo, DomainMarquee } from "./Showcase";
 
-const LINKS = [["Demo", "#demo"], ["How it works", "#architecture"], ["Features", "#features"], ["Setup", "#setup"]];
+const LINKS = [["Demo", "#demo"], ["How it works", "#architecture"], ["Setup", "#setup"]];
 
 function Nav({ signedIn }: { signedIn: boolean }) {
   const [scrolled, setScrolled] = useState(false);
@@ -66,7 +66,6 @@ export default function Landing({ signedIn = false }: { signedIn?: boolean }) {
         <Stats />
         <DemoVideo />
         <Architecture />
-        <Features />
         <Explainer />
         <Setup />
       </main>

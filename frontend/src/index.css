@@ -78,15 +78,6 @@ body { @apply bg-canvas text-ink antialiased; }
 }
 .btn-shine:hover::after { transform: translateX(130%); }
 
-/* Cursor spotlight for cards: the element sets --x/--y on pointer move. */
-.spotlight { position: relative; isolation: isolate; }
-.spotlight::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
-  background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), rgb(99 102 241 / 0.09), transparent 45%);
-  opacity: 0; transition: opacity 0.35s ease;
-}
-.spotlight:hover::before { opacity: 1; }
-
 /* Infinite horizontal strip (content is rendered twice). */
 @keyframes marquee { to { transform: translateX(-50%); } }
 .marquee { animation: marquee 38s linear infinite; }

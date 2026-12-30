@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
+import { ACCEPTED_FILES, ACCEPTED_HINT } from "../lib/config";
 import { ErrorBanner, Spinner } from "./ui";
 
 export default function UploadZone() {
@@ -56,12 +57,12 @@ export default function UploadZone() {
               </svg>
             </div>
             <p className="mt-4 text-[15px] font-medium text-slate-800">
-              <span className="text-indigo-600">Click to upload</span> or drag a CSV here
+              <span className="text-indigo-600">Click to upload</span> or drag a file here
             </p>
-            <p className="mt-1 text-sm text-slate-400">.csv or .tsv, up to 5 MB</p>
+            <p className="mt-1 text-sm text-slate-400">{ACCEPTED_HINT} · up to 5 MB</p>
           </>
         )}
-        <input ref={input} type="file" accept=".csv,.tsv,text/csv" hidden onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+        <input ref={input} type="file" accept={ACCEPTED_FILES} hidden onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
       <ErrorBanner message={error} />
     </div>

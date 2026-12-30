@@ -172,7 +172,7 @@ export default function Hero({ signedIn }: { signedIn: boolean }) {
             {word("Ask")} {word("your")} {word("data")}<br />{word("anything.", true)}
           </h1>
           <p data-hero className="mt-6 max-w-lg text-lg leading-relaxed text-slate-500">
-            DataPilot is a full-stack project for exploring any CSV in plain English. An LLM plans each analysis, Pandas computes every number, and the right chart is picked automatically.
+            DataPilot is a full-stack project for exploring spreadsheets and JSON data in plain English. An LLM plans each analysis, Pandas computes every number, and the right chart is picked automatically.
           </p>
           <div data-hero className="mt-9 flex flex-wrap items-center gap-3"><Ctas signedIn={signedIn} /></div>
           <p data-hero className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-400">

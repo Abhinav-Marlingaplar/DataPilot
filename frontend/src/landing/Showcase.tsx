@@ -99,7 +99,7 @@ export function DemoVideo() {
   return (
     <section id="demo" ref={ref} className="scroll-mt-24 py-24">
       <div className="mx-auto max-w-6xl px-5">
-        <SectionHeading eyebrow="Demo" title="See DataPilot in action" text="A short walkthrough: upload a CSV, ask questions in plain English, and see the answers arrive with charts." />
+        <SectionHeading eyebrow="Demo" title="See DataPilot in action" text="A short walkthrough: upload a file, ask questions in plain English or generate auto-insights, and see the answers arrive with charts." />
         <div data-video-frame className="mx-auto mt-14 max-w-5xl">
           <div className="glow-border rounded-[1.9rem] p-px shadow-[0_40px_120px_-40px_rgba(79,70,229,0.45)]">
             <div className="rounded-[1.85rem] bg-white/85 p-2.5 backdrop-blur-xl">

@@ -1,8 +1,11 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { Button, Card, ErrorBanner, Page, PageHeader, PageLoader, StatCard, TypeBadge } from "../components/ui";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import AskBar from "../components/AskBar";
+import ResultCard from "../components/ResultCard";
+import { Button, Card, EmptyState, ErrorBanner, Page, PageHeader, PageLoader, TypeBadge } from "../components/ui";
 import { api } from "../lib/api";
 import { fmtBytes, fmtNumber, summarize } from "../lib/format";
+import { useJobs } from "../lib/useJobs";
 import { useLoad } from "../lib/useLoad";
 import type { DatasetDetail as Detail } from "../lib/types";
 
@@ -94,10 +97,36 @@ function PreviewTable({ id }: { id: string }) {
   );
 }
 
+type Tab = "analyze" | "profile" | "preview";
+
+/** Ask a question or generate auto-insights, then see every analysis of this dataset stacked below. */
+function AnalyzePanel({ ds }: { ds: Detail }) {
+  const jobs = useJobs(ds.id);
+  const list = jobs.data ?? [];
+  return (
+    <div className="space-y-5">
+      <Card className="p-5"><AskBar datasetId={ds.id} onStarted={jobs.reload} /></Card>
+      {jobs.error && <ErrorBanner message={jobs.error} />}
+      {jobs.loading ? (
+        <div className="skeleton animate-shimmer h-48 rounded-2xl" />
+      ) : list.length === 0 ? (
+        <Card>
+          <EmptyState title="No analyses yet" text="Generate auto-insights for an instant overview, or ask your own question about this data." />
+        </Card>
+      ) : (
+        list.map((j) => <ResultCard key={j.id} job={j} onChanged={jobs.reload} />)
+      )}
+    </div>
+  );
+}
+
+const SOURCE: Record<string, string> = { xlsx: "Excel", json: "JSON", jsonl: "JSON Lines" };
+
 export default function DatasetDetail() {
   const { id = "" } = useParams();
   const { data: ds, error, loading } = useLoad(() => api.getDataset(id), [id]);
-  const [tab, setTab] = useState<"profile" | "preview">("profile");
+  const [params, setParams] = useSearchParams();
+  const tab = (["analyze", "profile", "preview"].includes(params.get("tab") ?? "") ? params.get("tab") : "analyze") as Tab;
 
   if (loading) return <PageLoader />;
   if (error || !ds) {
@@ -109,26 +138,34 @@ export default function DatasetDetail() {
     );
   }
 
-  const tabClass = (t: string) =>
+  const src = ds.profile.source_format ? SOURCE[ds.profile.source_format] : undefined;
+  const subtitle = [ds.original_filename, src && `Imported from ${src}${ds.profile.sheet ? ` (sheet "${ds.profile.sheet}")` : ""}`].filter(Boolean).join(" · ");
+  const facts = [
+    `${fmtNumber(ds.row_count, 0)} rows`, `${ds.col_count} columns`, fmtBytes(ds.size_bytes),
+    `${fmtNumber(ds.profile.missing_cells, 0)} missing cells`, `${fmtNumber(ds.profile.duplicate_rows, 0)} duplicate rows`,
+  ];
+  const tabClass = (t: Tab) =>
     `border-b-2 px-1 pb-3 text-sm font-medium transition-colors ${tab === t ? "border-indigo-600 text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-700"}`;
 
   return (
     <Page>
       <Link to="/app/datasets" className="mb-4 inline-block text-sm text-slate-500 transition-colors hover:text-indigo-600">← Datasets</Link>
-      <PageHeader title={ds.name} subtitle={ds.original_filename} />
+      <PageHeader title={ds.name} subtitle={subtitle} />
 
-      <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Rows" value={fmtNumber(ds.row_count, 0)} />
-        <StatCard label="Columns" value={ds.col_count} hint={fmtBytes(ds.size_bytes)} />
-        <StatCard label="Missing cells" value={fmtNumber(ds.profile.missing_cells, 0)} />
-        <StatCard label="Duplicate rows" value={fmtNumber(ds.profile.duplicate_rows, 0)} />
+      <div data-enter className="mb-7 flex flex-wrap gap-2">
+        {facts.map((f) => (
+          <span key={f} className="rounded-full border border-white/70 bg-white/70 px-3.5 py-1.5 text-sm text-slate-600 shadow-soft ring-1 ring-slate-900/5 backdrop-blur">{f}</span>
+        ))}
       </div>
 
       <div data-enter className="mb-5 flex gap-6 border-b border-slate-200">
-        <button className={tabClass("profile")} onClick={() => setTab("profile")}>Profile</button>
-        <button className={tabClass("preview")} onClick={() => setTab("preview")}>Preview</button>
+        {(["analyze", "profile", "preview"] as Tab[]).map((t) => (
+          <button key={t} className={tabClass(t)} onClick={() => setParams({ tab: t }, { replace: true })}>{t[0].toUpperCase() + t.slice(1)}</button>
+        ))}
       </div>
-      <div key={tab} className="animate-page">{tab === "profile" ? <ProfileTable ds={ds} /> : <PreviewTable id={ds.id} />}</div>
+      <div key={tab} className="animate-page">
+        {tab === "analyze" ? <AnalyzePanel ds={ds} /> : tab === "profile" ? <ProfileTable ds={ds} /> : <PreviewTable id={ds.id} />}
+      </div>
     </Page>
   );
 }

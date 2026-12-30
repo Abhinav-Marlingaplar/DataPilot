@@ -26,13 +26,13 @@ export default function Datasets() {
 
   return (
     <Page>
-      <PageHeader title="Datasets" subtitle="Upload a CSV and DataPilot will profile it automatically." />
+      <PageHeader title="Datasets" subtitle="Upload a CSV, Excel or JSON file and DataPilot will profile it automatically." />
       <div className="space-y-6">
         <div data-enter><UploadZone /></div>
         <ErrorBanner message={error ?? deleteError} />
         <div data-enter><Card>
           {datasets.length === 0 ? (
-            <EmptyState title="No datasets yet" text="Upload a CSV above to get started." />
+            <EmptyState title="No datasets yet" text="Upload a file above to get started." />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">

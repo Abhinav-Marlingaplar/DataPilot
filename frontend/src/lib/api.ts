@@ -1,4 +1,4 @@
-import type { Dataset, DatasetDetail, Job, Preview, User } from "./types";
+import type { Dataset, DatasetDetail, Job, JobResult, Meta, Preview, User } from "./types";
 
 const TOKEN_KEY = "datapilot_token";
 export const UNAUTHORIZED_EVENT = "datapilot:unauthorized";
@@ -65,5 +65,12 @@ export const api = {
     return request<DatasetDetail>("/datasets", { method: "POST", body: form });
   },
 
-  listJobs: (limit = 50) => request<Job[]>(`/jobs?limit=${limit}`),
+  meta: () => request<Meta>("/meta"),
+  listJobs: (limit = 50, datasetId?: string) =>
+    request<Job[]>(`/jobs?limit=${limit}${datasetId ? `&dataset_id=${datasetId}` : ""}`),
+  getJob: (id: string) => request<Job>(`/jobs/${id}`),
+  getResult: (id: string) => request<JobResult>(`/jobs/${id}/result`),
+  retryJob: (id: string) => request<Job>(`/jobs/${id}/retry`, { method: "POST" }),
+  askQuestion: (datasetId: string, question: string) => request<Job>("/jobs", json({ dataset_id: datasetId, question })),
+  autoInsights: (datasetId: string) => request<Job[]>("/jobs/auto-insights", json({ dataset_id: datasetId })),
 };
