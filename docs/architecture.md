@@ -110,6 +110,7 @@ Runs against the dataset's actual columns and returns a **canonical copy** of th
 ### 4.5 Execution (`executor.py`)
 Pure Pandas/NumPy over the typed frame. **No `eval`, `query`, SQL or string-built code**; column names are only ever used as keys. Semantics worth knowing:
 - Text comparisons (`==`, `in`, `contains`...) are **case- and whitespace-insensitive**; `contains` is a literal substring, not a regex.
+- Grouping (`aggregate`, `top_n` by group) and `value_counts` on categorical/text columns merge spellings that differ only by case or surrounding whitespace, and label each group with its most common spelling.
 - `!=` and `not_in` exclude missing values (SQL-like).
 - A `sum` over a group whose values are all missing is **null**, not 0. In a time trend, periods with *no rows at all* are 0 for sum/count and null for mean/min/max.
 - Result tables are capped at 1,000 rows (`truncated` and `total_rows` say so). A time trend over more than 1,000 periods errors with a hint to use a coarser frequency. Scatter data is capped at 500 points.

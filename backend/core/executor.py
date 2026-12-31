@@ -53,6 +53,17 @@ def _tidy_keys(df: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     return df
 
 
+def _merge_spellings(s: pd.Series) -> pd.Series:
+    """Real data spells the same value many ways ('Sales', 'sales ', 'SALES'). For grouping, values that differ only
+    by case or surrounding spaces are one group, shown under their most common spelling."""
+    raw = s.dropna().astype(str).str.strip()
+    counts = raw.value_counts()  # most frequent spelling first
+    spellings = pd.DataFrame({"spelling": counts.index, "key": counts.index.str.casefold()}).drop_duplicates("key").set_index("key")["spelling"]
+    out = s.copy()
+    out.loc[raw.index] = raw.str.casefold().map(spellings)
+    return out
+
+
 def _round(x, nd=4):
     x = _py(x)
     return round(x, nd) if isinstance(x, float) else x
@@ -166,8 +177,9 @@ def _filter_rows(plan, df, ctypes) -> ExecutionResult:
     return ExecutionResult("filter", make_table(out), {"matched_rows": matched, "returned_rows": len(out)})
 
 
-def _aggregate_frame(df: pd.DataFrame, group_by: list[str], metrics) -> pd.DataFrame:
+def _aggregate_frame(df: pd.DataFrame, group_by: list[str], metrics, ctypes: dict[str, str]) -> pd.DataFrame:
     if group_by:
+        df = df.assign(**{g: _merge_spellings(df[g]) for g in group_by if ctypes[g] in ("categorical", "text")})
         gb = df.groupby(group_by, dropna=True, observed=True, sort=True)
         parts = {metric_name(m): _agg_group(gb, m) for m in metrics}
         out = pd.concat(parts, axis=1).reset_index()
@@ -176,7 +188,7 @@ def _aggregate_frame(df: pd.DataFrame, group_by: list[str], metrics) -> pd.DataF
 
 
 def _aggregate(plan, df, ctypes) -> ExecutionResult:
-    out = _aggregate_frame(df, plan.group_by, plan.metrics)
+    out = _aggregate_frame(df, plan.group_by, plan.metrics, ctypes)
     total_groups = len(out)
     if plan.sort:
         out = out.sort_values(plan.sort.column, ascending=not plan.sort.descending, kind="mergesort", na_position="last")
@@ -190,7 +202,7 @@ def _aggregate(plan, df, ctypes) -> ExecutionResult:
 
 def _top_n(plan, df, ctypes) -> ExecutionResult:
     if plan.group_by is not None:
-        out = _aggregate_frame(df, [plan.group_by], [plan.metric])
+        out = _aggregate_frame(df, [plan.group_by], [plan.metric], ctypes)
         name = metric_name(plan.metric)
         total = len(out)
         out = out.sort_values(name, ascending=plan.ascending, kind="mergesort", na_position="last").head(plan.n)
@@ -207,6 +219,8 @@ def _top_n(plan, df, ctypes) -> ExecutionResult:
 
 def _value_counts(plan, df, ctypes) -> ExecutionResult:
     s = df[plan.column]
+    if ctypes[plan.column] in ("categorical", "text"):
+        s = _merge_spellings(s)
     nn = s.dropna()
     total = len(nn)
     stats = {"non_null": total, "missing": int(s.isna().sum()), "unique": int(nn.nunique())}

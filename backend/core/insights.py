@@ -13,6 +13,21 @@ def _frequency(span_days: float) -> str:
     return "D" if span_days <= 92 else "M" if span_days <= 1100 else "Q" if span_days <= 4400 else "Y"
 
 
+def _correlatable(nums: list[dict], row_count: int, limit: int = 8) -> list[dict]:
+    """Numeric columns that can really be correlated together. A correlation needs rows where ALL chosen columns
+    have values, and sparse columns often never overlap (a debit/credit pair, or fields that belong to different
+    event types). Only null counts are known, so use the guaranteed minimum overlap: sum(non-null) - (k-1) * rows."""
+    need = max(3, int(0.05 * row_count))
+    chosen: list[dict] = []
+    for c in sorted(nums, key=lambda c: c["null_count"]):
+        group = chosen + [c]
+        if sum(row_count - g["null_count"] for g in group) - (len(group) - 1) * row_count >= need:
+            chosen = group
+        if len(chosen) == limit:
+            break
+    return chosen
+
+
 def suggest_insights(columns: list[dict], row_count: int) -> list[dict]:
     """columns: dicts with name, inferred_type, null_count, unique_count, stats (as stored by the profiler).
     Returns up to MAX_INSIGHTS {"title", "plan"} items, most informative first."""
@@ -40,9 +55,10 @@ def suggest_insights(columns: list[dict], row_count: int) -> list[dict]:
         out.append({"title": f"Distribution of {n}", "plan": {"operation": "value_counts", "column": n, "n": 20}})
     if cat:
         out.append({"title": f"Breakdown of {cat['name']}", "plan": {"operation": "value_counts", "column": cat["name"], "n": 8}})
-    if len(nums) >= 2 and enough:
+    related = _correlatable(nums, row_count)
+    if len(related) >= 2 and enough:
         out.append({"title": "How the numeric columns relate", "plan": {
-            "operation": "correlation", "columns": [c["name"] for c in nums[:8]]}})
+            "operation": "correlation", "columns": [c["name"] for c in related]}})
     if any(c["null_count"] > 0 for c in columns):
         out.append({"title": "Missing values by column", "plan": {"operation": "missing_values"}})
     out.append({"title": "Summary of every column", "plan": {"operation": "describe"}})

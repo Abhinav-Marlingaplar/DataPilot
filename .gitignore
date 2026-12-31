@@ -9,3 +9,6 @@ dist/
 data/
 *.log
 .vscode/
+
+# generated test datasets and benchmark output (regenerate with scripts/generate_sample_data.py)
+sample_data/

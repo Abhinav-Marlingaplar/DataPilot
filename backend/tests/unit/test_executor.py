@@ -28,6 +28,9 @@ def test_aggregate():
     assert rows(r) == [["North", "A", 10], ["East", "B", 8]] and r["stats"]["groups"] == 6
     r = run(b"g,v\na,1\na,2\nb,\nb,\n", agg(["g"], [M("sum", "v"), M("count", "v")]))
     assert rows(r) == [["a", 3, 2], ["b", None, 0]]  # all-missing group: null, not a misleading 0
+    dirty = b"dept,v\nSales,1\nsales ,2\nSALES,3\nSales,4\nOps,10\nops,20\n"  # one value spelled several ways
+    assert rows(run(dirty, agg(["dept"], [M("sum", "v")]))) == [["Ops", 30], ["Sales", 10]]  # merged, most common spelling
+    assert rows(run(dirty, {"operation": "value_counts", "column": "dept"})) == [["Sales", 4, 66.67], ["Ops", 2, 33.33]]
 
 
 def test_top_n():

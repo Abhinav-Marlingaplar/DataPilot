@@ -33,6 +33,7 @@ Decisions made during the build:
 - **Landing page:** a project showcase, not a sales page (demo video slot, animated architecture and pipeline section, setup guide), with two builds: local (with login) and Vercel (landing only).
 - **Branding:** the product logo is in `frontend/public/` and used in the nav, sidebar, auth pages, footer and favicon.
 - **Data semantics:**
+  - Grouping and value counts merge values that differ only by case or surrounding spaces (`Sales` / `sales ` / `SALES`), shown under the most common spelling (found and fixed via the benchmark).
   - 0/1 columns are numeric, not boolean.
   - Text filters ignore case and whitespace.
   - A sum over a group with no values is **null**, not 0.
@@ -71,19 +72,19 @@ Decisions made during the build:
 - [x] Landing page: local version with login, and a Vercel landing-only build
 - [x] README and docs
 - [ ] CI confirmed green on GitHub (the workflow exists but has not run yet)
-- [ ] Typed questions confirmed against the live Groq API
+- [x] Typed questions confirmed against the live Groq API (6/6 completed on the free tier; see [benchmark.md](benchmark.md))
 - [ ] Landing page deployed to Vercel (set the root directory to `frontend`) and demo video added
 
 ## 5. Next steps (Day 7)
 
-- **Groq check:** add a key to `.env` and try several real questions: filters, sorting, a ranking, and a deliberately unanswerable one. Watch the worker logs. If Groq rejects the schema, adjust `WIRE_SCHEMA`.
+- **Groq check:** done for aggregate questions (see [benchmark.md](benchmark.md)). Still worth trying a few filter and ranking questions by hand.
 - **Deploy:** push, confirm the GitHub Actions run passes, deploy the landing build to Vercel, record the demo video and set `VITE_DEMO_VIDEO_URL`.
 - **Hardening:** a security and edge-case pass (a real `JWT_SECRET`, huge or odd spreadsheets, empty datasets, error states).
 - **Polish:** README screenshots and a final visual pass.
 
 ## 6. Known limitations and risks
 
-- **Groq has not been tested live.** It has only been tested with a fake client. If the API rejects the schema, jobs fail cleanly with `llm_error`.
+- **Groq free tier:** typed questions work (verified, see [benchmark.md](benchmark.md)), but a burst of parallel questions exceeds the rate limit, and the app's retries are short (3 tries over about 20 s).
 - **Auto-insights are a fixed set of analysis types.** They adapt to the data but are not free-form.
 - **Excel:** only the first sheet with data is read, and only values (no formulas or macros).
 - **No per-job timeout and no parse timeout.** Operations are bounded only by the size limits.

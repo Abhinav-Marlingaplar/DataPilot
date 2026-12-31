@@ -129,7 +129,8 @@ class GroqClient:
         except g.AuthenticationError as e:
             raise LlmError("Groq rejected the API key.") from e
         except g.APIStatusError as e:
-            raise LlmError(f"Groq rejected the request (HTTP {e.status_code}).") from e
+            detail = (getattr(e, "message", "") or "")[:160]  # Groq's own explanation, e.g. why a request was refused
+            raise LlmError(f"Groq rejected the request (HTTP {e.status_code}){': ' + detail if detail else '.'}") from e
         text = r.choices[0].message.content or ""
         usage = r.usage
         return text, getattr(usage, "prompt_tokens", 0) or 0, getattr(usage, "completion_tokens", 0) or 0
