@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { buttonStyles, cx } from "../components/ui";
-import { LANDING_ONLY, REPO_URL } from "../lib/config";
+import { LANDING_ONLY } from "../lib/config";
 
 const ICONS = {
   sparkle: "M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM19 15l.7 1.8L21.5 17.5l-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7L19 15z",
@@ -49,12 +49,7 @@ export function Ctas({ signedIn, size = "lg" }: { signedIn: boolean; size?: "lg"
   const arrow = <Icon name="arrow" className="size-4 transition-transform duration-200 group-hover:translate-x-0.5" />;
 
   if (LANDING_ONLY) {
-    return (
-      <>
-        <a href="#demo" className={primary}>Watch the demo {arrow}</a>
-        <a href={REPO_URL} target="_blank" rel="noreferrer" className={secondary}><GitHubMark className="size-4" />View source</a>
-      </>
-    );
+    return <a href="#demo" className={primary}>Watch the demo {arrow}</a>;  // the GitHub link lives in the nav icon only
   }
   if (signedIn) {
     return <Link to="/app" className={primary}>Open the app {arrow}</Link>;

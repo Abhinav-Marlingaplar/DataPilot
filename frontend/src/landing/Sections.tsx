@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { REPO_URL } from "../lib/config";
 import { ScrollTrigger, useGsap } from "../lib/motion";
 import { Icon } from "./parts";
 
@@ -123,7 +122,6 @@ export function Footer() {
           {[["Demo", "#demo"], ["How it works", "#architecture"], ["Setup", "#setup"]].map(([l, h]) => (
             <a key={h} href={h} className="transition-colors hover:text-indigo-600">{l}</a>
           ))}
-          <a href={REPO_URL} target="_blank" rel="noreferrer" className="transition-colors hover:text-indigo-600">GitHub</a>
         </nav>
         <p className="w-full border-t border-slate-900/[0.06] pt-6 text-xs text-slate-400">© {new Date().getFullYear()} DataPilot · Open source · Built with React, FastAPI, Pandas, PostgreSQL and Groq</p>
       </div>
