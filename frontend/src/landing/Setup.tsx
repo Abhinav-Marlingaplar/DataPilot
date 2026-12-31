@@ -27,7 +27,7 @@ const STEPS: { title: string; text: React.ReactNode; code?: string[] }[] = [
   { title: "Clone the repository", text: "Get the source code.", code: [`git clone ${REPO_URL}.git`, "cd DataPilot"] },
   { title: "Create your settings file", text: <>Defaults work as-is. To use the LLM planner, add your key as <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px]">GROQ_API_KEY</code> in <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[12px]">.env</code>.</>, code: ["cp .env.example .env"] },
   { title: "Start everything", text: "Builds and starts PostgreSQL, the API, the worker and the frontend. Database migrations run automatically.", code: ["docker compose up --build"] },
-  { title: "Open the app", text: <>Go to <span className="font-medium text-slate-700">http://localhost:3000</span>, create an account, upload a file and generate auto-insights. API docs live at <span className="font-medium text-slate-700">http://localhost:8000/docs</span>.</> },
+  { title: "Open it in your browser", text: <>Go to <span className="font-medium text-slate-700">http://localhost:3000</span>, create an account, upload a file and generate auto-insights. API docs live at <span className="font-medium text-slate-700">http://localhost:8000/docs</span>.</> },
 ];
 
 const CONFIG: [string, string][] = [
